@@ -24,7 +24,6 @@ class SheetSyncPipeline:
         self.workers = min(workers, 5)
         self.timestamp = datetime.now(timezone.utc)
         self.batch_id = time.strftime("%Y%m%d-%H%M%S")
-
         self.avg_latency = 0
         self.alpha = 0.3  # smoothing factor for dynamic sleep
 
@@ -113,7 +112,7 @@ class SheetSyncPipeline:
         """Archive delete removed entries."""
         for entry in removed:
             if self.dry_run:
-                logger.info(f"[DRY RUN] Would archive+delete {entry['_id']} from '{name}'")
+                logger.info(f"[DRY RUN] Would archive + delete {entry['_id']} from '{name}'")
                 continue
 
             result = archive_delete(self.db, name, {"_id": entry["_id"]})

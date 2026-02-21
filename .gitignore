@@ -208,6 +208,7 @@ __marimo__/
 
 .DS_Store
 .gitkeep
+.vscode/
 
 _template/
 _deprecated/

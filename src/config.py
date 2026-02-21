@@ -24,8 +24,8 @@ DATA_DIR = PROJ_ROOT / "data"
 STAGING_COLL_DIR = DATA_DIR / "staging"
 MAIN_COLL_DIR = DATA_DIR / "main"
 AURA_COLL_DIR = DATA_DIR / "aura"
+EXT_DATA_DIR = DATA_DIR / "external"
 
-MODELS_DIR = PROJ_ROOT / "models"
 REPORTS_DIR = PROJ_ROOT / "reports"
 FIGURES_DIR = REPORTS_DIR / "figures"
 

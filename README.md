@@ -1,17 +1,17 @@
 # Storied BC ETL
 
-Book Club ETL Pipeline
+Storied Book Club ETL Pipeline
 
 An automated data orchestration engine that manages the lifecycle of book club metadata, member reads, and social graphs.
 
 ## Architecture Overview
 The pipeline follows a multi-phase staging strategy to ensure data integrity and minimize downtime:
 
-    Phase 1: Extraction (GSheet → MongoDB Staging): Pulls raw data from Google Sheets into a staging environment using dynamic latency-based throttling.
+    Phase 1: Extraction (GSheet -> MongoDB Staging): Pulls raw data from Google Sheets into a staging environment using dynamic latency-based throttling.
 
-    Phase 2: Transformation (Staging → Main): Detects deltas, syncs images to Azure Blob Storage, and loads cleaned documents into the production MongoDB cluster.
+    Phase 2: Transformation (Staging -> Main): Detects deltas, syncs images to Azure Blob Storage, and loads cleaned documents into the production MongoDB cluster.
 
-    Phase 3: Graph Sync (Main → Neo4j AuraDB): Transforms MongoDB documents into nodes and relationships for Neo4j, enabling graph-based features like social connections and recommendation paths.
+    Phase 3: Graph Sync (Main -> Neo4j AuraDB): Transforms MongoDB documents into nodes and relationships for Neo4j, enabling graph-based features like social connections and recommendation paths.
 
 ## Key Features
 
@@ -35,19 +35,9 @@ The pipeline follows a multi-phase staging strategy to ensure data integrity and
 
     Network: Azure VNet + NAT Gateway for static outbound IP whitelisting.
 
-    Language: Python 3.11 (Loguru, Pymongo, Neo4j-Driver, Sentence-Transformers).
+    Language: Python 3.13 (Loguru, Pymongo, Neo4j-Driver, Sentence-Transformers).
 
 ## Setup & Configuration
-Environment Variables
-
-The pipeline requires several Base64-encoded environment variables to reconstruct its configuration files at runtime:
-
-    ENV_FILE_BASE64: Encoded .env file containing database URIs and API keys.
-
-    GSHEET_JSON_BASE64: Encoded Google Service Account JSON.
-
-    KEYS_JSON_BASE64: Encoded encryption key registry for secure data handling.
-
 Local Development
 
     Clone the repository and install dependencies: pip install -r requirements.txt.

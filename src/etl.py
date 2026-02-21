@@ -23,22 +23,22 @@ def run_script(script_path):
 def main():
     """Main function to run the ELT pipeline in phases."""
     # Phase 1: Extraction
-    run_script("src/etl/extract_gsheet.py")
+    run_script("src/etl01-staging/extract_gsheet.py")
 
     # Phase 2: Staging to Main
-    staging2main_status = run_script("src/etl/transform_staging2main.py")
+    staging2main_status = run_script("src/etl03-main/transform_staging2main.py")
 
     if staging2main_status == 0:
-        run_script("src/etl/load_mongo.py")
-        run_script("src/etl/sync_images.py")
+        run_script("src/etl03-main/load_mongo.py")
+        run_script("src/etl03-main/sync_images.py")
     elif staging2main_status == 10:
         logger.info("No staging updates. Skipping main DB load and image sync phase.")
 
     # Phase 3: Main to Aura
-    main2aura_status = run_script("src/etl/transform_main2aura.py")
+    main2aura_status = run_script("src/etl04-aura/transform_main2aura.py")
 
     if main2aura_status == 0:
-        run_script("src/etl/load_aura.py")
+        run_script("src/etl04-aura/load_aura.py")
     elif main2aura_status == 10:
         logger.success("AuraDB is already in sync with Main. Pipeline complete.")
 

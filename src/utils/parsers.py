@@ -5,6 +5,7 @@ import json
 import hashlib
 from datetime import datetime
 from collections import defaultdict
+from dateparser import parse
 from bson.errors import InvalidId
 from bson import ObjectId
 from loguru import logger
@@ -34,7 +35,18 @@ def clean_document(doc: dict, remove_ts: bool = False):
     return clean_doc, removed_keys
 
 
-def to_datetime(date_string, verbose=True):
+def clean_documents(docs: list, remove_ts: bool = False):
+    """
+    Applies 'clean_document' to multiple documents in a list.
+    """
+    clean_docs = []
+    for doc in docs:
+        clean_doc, _ = clean_document(doc=doc, remove_ts=remove_ts)
+        clean_docs.append(clean_doc)
+    return clean_docs
+
+
+def to_datetime2(date_string, verbose=True):
     """
     Converts a date string to a datetime object.
     Returns None if the input is None, empty, or invalid.
@@ -59,6 +71,31 @@ def to_datetime(date_string, verbose=True):
     if verbose:
         logger.error(f"Invalid date format for '{date_string}'")
     return None
+
+
+def to_datetime(date_string, verbose=True, soft_fail=False, isofmt=False):
+    """
+    Converts a date string to a datetime object.
+    Returns None if the input is None, empty, or invalid.
+    """
+    if not date_string or not isinstance(date_string, str):
+        return None
+
+    cleaned = date_string.strip()
+    if not any(ch.isdigit() for ch in cleaned):
+        return None
+
+    try:
+        dt = parse(cleaned)
+    except (ValueError, TypeError):
+        dt = None
+
+    if dt is None:
+        if verbose:
+            logger.warning(f"Invalid date format for '{date_string}'")
+        return cleaned if soft_fail else None
+
+    return dt.isoformat() if isofmt else dt
 
 
 def to_int(value):
@@ -247,6 +284,63 @@ def find_deltas(old_documents, new_documents):
     return to_upsert, diff
 
 
+def safe_load2(value):
+    """Recursively parse JSON strings."""
+    if value is None:
+        return None
+    if isinstance(value, (dict, list)):
+        return value
+    if isinstance(value, str):
+        value = value.strip()
+        # Try to parse JSON
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return value
+    return value
+
+
+def safe_load(value):
+    """Recursively parse JSON-like strings into Python objects."""
+
+    # Base cases
+    if value is None:
+        return None
+
+    # Recurse into lists
+    if isinstance(value, list):
+        return [safe_load(v) for v in value]
+
+    # Recurse into dicts
+    if isinstance(value, dict):
+        return {k: safe_load(v) for k, v in value.items()}
+
+    # Only attempt JSON parsing on strings
+    if isinstance(value, str):
+        stripped = value.strip()
+
+        # Quick heuristic: only try JSON if it *looks* like JSON
+        looks_json = (
+            stripped.startswith(("{", "[", '"', "'")) or
+            stripped in ("null", "true", "false")
+        )
+
+        if looks_json:
+            try:
+                parsed = json.loads(stripped)
+            except json.JSONDecodeError:
+                return value
+
+            # If parsing produced a new value, recurse into it
+            if parsed != value:
+                return safe_load(parsed)
+
+        # If it doesn't look like JSON or parsing failed
+        return value
+
+    return value
+
+
 def safe_value(v):
     """Recursively convert ObjectIds to strings and datetime to ISO format."""
     if isinstance(v, list):
@@ -346,3 +440,8 @@ def id_docs(documents):
 
         cleaned.append(doc)
     return cleaned
+
+
+def split_str(txt, separator: str, idx: int) -> str:
+    """Split string by defined separator and return chunk defined by idx."""
+    return str(txt).rsplit(separator, maxsplit=1)[idx]
