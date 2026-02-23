@@ -15,6 +15,7 @@ neo4j_user = os.getenv("NEO4J_USERNAME")
 neo4j_pwd = os.getenv("NEO4J_PASSWORD")
 key_registry_path = os.getenv("ENCRYPTION_KEYS")
 hf_token = os.getenv("HUGGINGFACE_HUB_TOKEN")
+gcloud_key = os.getenv("GCLOUD_K1")
 
 # Paths
 PROJ_ROOT = Path(__file__).resolve().parents[1]

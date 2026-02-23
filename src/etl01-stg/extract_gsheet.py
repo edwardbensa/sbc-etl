@@ -13,7 +13,6 @@ from src.utils.connectors import connect_gsheet, connect_mongodb, retry
 from src.utils.ops_mongo import fetch_documents, upsert_documents, archive_delete
 
 
-# Class-based pipeline
 class SheetSyncPipeline:
     """Google Sheets sync pipeline for extracting and loading data into Book Club ETL db."""
     def __init__(self, db, spreadsheet, id_map, dry_run=False, workers=1): # pylint: disable=W0621

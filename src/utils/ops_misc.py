@@ -3,7 +3,7 @@
 # Imports
 import json
 from loguru import logger
-from .parsers import safe_load, split_str, to_int, to_datetime
+from .parsers import safe_load, split_str, to_int, to_datetime, clean_documents
 
 
 def create_tables(connection, queries):
@@ -71,33 +71,36 @@ def normalise_author(a):
     }
 
 
-def normalise_work(doc: dict):
-    authors = safe_load(doc.get("authors")) or []
-    norm_authors = []
-    for i in authors:
-        author_key = i["author"]["key"] if isinstance(i.get("author"), dict) else None #type: ignore
-        norm_authors.append(split_str(author_key, "/", -1))
-
-    description = safe_load(doc.get("description"))
-    if isinstance(description, dict):
-        description = description["value"]
+def transform_work(doc: dict):
+    """Transform works document."""
+    new_doc = safe_load(doc)
+    if not isinstance(new_doc, dict):
+        return new_doc
 
     transforms = {
-        "work_id": split_str(doc.get("work_id"), '/', -1),
-        "description": description,
-        "subjects": safe_load(doc.get("subjects")),
-        "authors": norm_authors,
-        "covers": safe_load(doc.get("covers")),
+        "work_id": lambda v: split_str(v, '/', -1),
+        "description": lambda v: v["value"] if isinstance(v, dict) else v,
+        "first_publish_date": lambda v: to_datetime(v, verbose=False, soft_fail=True, isofmt=True),
+        "authors": lambda v: [split_str(i["author"]["key"], '/', -1) for i in v]
     }
 
-    for k, v in transforms.items():
-        if doc.get(k, None):
-            doc[k] = v
+    for k, v in list(new_doc.items()):
+        if v is not None:
+            transform = transforms.get(k)
+            if transform:
+                try:
+                    new_doc[k] = transform(v)
+                except (TypeError, IndexError, KeyError):
+                    new_doc[k] = v
 
-    return doc
+    rename = {"authors": "author"}
+    new_doc = {(rename.get(k, k)): v for k, v in new_doc.items()}
+
+    return new_doc
 
 
 def transform_edition(doc):
+    """Transform editions document."""
     doc = safe_load(doc)
     if not isinstance(doc, dict):
         return doc
@@ -109,7 +112,7 @@ def transform_edition(doc):
         "page_count": to_int,
         "languages": lambda v: split_str(v[0]["key"], '/', -1),
         "publishers": lambda v: v[0],
-        "publish_date": lambda v: to_datetime(v, soft_fail=True, isofmt=True),
+        "publish_date": lambda v: to_datetime(v, verbose=False, soft_fail=True, isofmt=True),
     }
 
     for k, v in list(doc.items()):
@@ -129,16 +132,18 @@ def transform_edition(doc):
 
     return new_doc
 
-def normalise_documents(docs, table_name):
-    if table_name not in ["works", "editions", "authors"]:
-        logger.warning(f"No function for normalising '{table_name}' data. Skipping...")
-        return docs
+def fetch_transform(con, table_name):
+    """Transform extracted documents."""
+    # Fetch documents
+    docs = clean_documents(fetch_table(con, table_name).to_dict(orient="records"))
 
+    # Transform documents
     if table_name == "works":
-        return [normalise_work(doc) for doc in docs]
-
+        return [transform_work(doc) for doc in docs]
     if table_name == "editions":
         return [transform_edition(doc) for doc in docs]
-
     if table_name == "authors":
         return [normalise_author(doc) for doc in docs]
+
+    logger.warning(f"No function for normalising '{table_name}' data. Skipping transformation.")
+    return docs

@@ -25,7 +25,7 @@ def clean_document(doc: dict, remove_ts: bool = False):
 
     clean_doc = {
         k: v for k, v in doc.items()
-        if v is not None and v != [] and v != '' and k not in keys_to_remove
+        if v is not None and v != [] and v != {} and v != '' and k not in keys_to_remove
     }
 
     old_keys = list(doc.keys())
