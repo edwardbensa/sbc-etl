@@ -1,23 +1,32 @@
 """Use ISBNs from Open Library popular books to extract metadata from Google Books"""
 
 # Imports
-import json
 import asyncio
+import json
+import random
+import sqlite3
+from pathlib import Path
+from typing import Optional, Dict, Any, List, Tuple
+
 import aiohttp
-import aiosqlite
+from aiolimiter import AsyncLimiter
 from loguru import logger
-from tqdm.asyncio import tqdm_asyncio
-from src.config import EXT_DATA_DIR, gcloud_key
+from rich.live import Live
+from rich.table import Table
 
-# -----------------------------
-# CONFIG
-# -----------------------------
-API_KEY = gcloud_key
-CONCURRENCY = 100
-BATCH_SIZE = 500
+from src.config import EXT_DATA_DIR
 
 
-def load_isbns(path):
+DB_PATH = EXT_DATA_DIR / "googlebooks.db"
+OL_EDITIONS_JSON = EXT_DATA_DIR / "ol_editions.json"
+
+REQUESTS_PER_SECOND = 5
+NUM_INGEST_WORKERS = 3
+MAX_RETRIES = 5
+NS_THRESHOLD = 25 # Null streak threshold
+
+# Load ISBNs from Open Library JSON
+def load_isbns(path: Path) -> List[Dict[str, Any]]:
     """Load ISBNs from Open Library editions.json file."""
     with open(path, "r", encoding="utf-8") as f:
         editions = json.load(f)
@@ -27,250 +36,386 @@ def load_isbns(path):
         isbn = ed.get("isbn_13") or ed.get("isbn_10")
         key = "isbn_13" if ed.get("isbn_13") else "isbn_10"
 
-        # Only keep the first occurrence
         if isbn not in seen and isbn is not None:
             seen[isbn] = {
                 "type": key,
                 "value": isbn,
                 "eid": ed.get("edition_id"),
-                "wid": ed.get("work_id")
-                }
+                "wid": ed.get("work_id"),
+            }
 
     return list(seen.values())
 
-# -----------------------------
-# RATE LIMITER (EMA + cooldown)
-# -----------------------------
-class RateLimiter:
-    def __init__(self, alpha=0.3):
-        self.avg_latency = 0
-        self.alpha = alpha
-        self.lock = asyncio.Lock()
+class GoogleBooksDB:
+    """SQLite database wrapper for Google Books."""
+    def __init__(self, path: Path):
+        self.path = path
+        self._ensure_schema()
 
-    async def update_latency(self, latency):
-        async with self.lock:
-            self.avg_latency = (
-                self.alpha * latency + (1 - self.alpha) * self.avg_latency
+    def _ensure_schema(self):
+        conn = sqlite3.connect(self.path)
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS books (
+                idx INTEGER PRIMARY KEY,
+                isbn TEXT,
+                type TEXT,
+                ol_eid TEXT,
+                ol_wid TEXT,
+                result_json TEXT,
+                last_attempt TEXT,
+                retry_count INTEGER DEFAULT 0
             )
+        """)
+        conn.commit()
+        conn.close()
 
-    async def maybe_sleep(self):
-        async with self.lock:
-            if self.avg_latency > 1.5:
-                sleep_time = min(10, self.avg_latency * 2)
-                logger.info(
-                    f"High API latency ({self.avg_latency:.2f}s). "
-                    f"Sleeping {sleep_time:.1f}s."
-                )
-                await asyncio.sleep(sleep_time)
+    async def save_result(self, idx: int, entry: Dict[str, Any], result: Optional[dict]):
+        """Save results to table atomically."""
+        def _write():
+            conn = sqlite3.connect(self.path)
+            cur = conn.cursor()
+            cur.execute("""
+                INSERT OR REPLACE INTO books
+                (idx, isbn, type, ol_eid, ol_wid, result_json, last_attempt, retry_count)
+                VALUES (?, ?, ?, ?, ?, ?, datetime('now'),
+                        COALESCE((SELECT retry_count FROM books WHERE idx = ?), 0))
+            """, (
+                idx,
+                entry["value"],
+                entry["type"],
+                entry["eid"],
+                entry["wid"],
+                json.dumps(result) if result else None,
+                idx,
+            ))
+            conn.commit()
+            conn.close()
+
+        await asyncio.to_thread(_write)
+
+    async def update_result(self, idx: int, result: dict):
+        """Update results in table atomically."""
+        def _write():
+            conn = sqlite3.connect(self.path)
+            cur = conn.cursor()
+            cur.execute("""
+                UPDATE books
+                SET result_json = ?, last_attempt = datetime('now')
+                WHERE idx = ?
+            """, (json.dumps(result), idx))
+            conn.commit()
+            conn.close()
+
+        await asyncio.to_thread(_write)
+
+    async def increment_retry(self, idx: int):
+        """Increment the retry count for a call."""
+        def _write():
+            conn = sqlite3.connect(self.path)
+            cur = conn.cursor()
+            cur.execute("""
+                UPDATE books
+                SET retry_count = retry_count + 1,
+                    last_attempt = datetime('now')
+                WHERE idx = ?
+            """, (idx,))
+            conn.commit()
+            conn.close()
+
+        await asyncio.to_thread(_write)
+
+    async def get_missing(self, limit: int = 50) -> List[Tuple[int, str, int]]:
+        """Find books that don't have results, including retry count."""
+        def _read():
+            conn = sqlite3.connect(self.path)
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT idx, isbn, retry_count FROM books
+                WHERE result_json IS NULL
+                ORDER BY idx
+                LIMIT ?
+            """, (limit,))
+            rows = cur.fetchall()
+            conn.close()
+            return rows
+
+        return await asyncio.to_thread(_read)
+
+    async def existing_indices(self) -> List[int]:
+        """Select indices from table."""
+        def _read():
+            conn = sqlite3.connect(self.path)
+            cur = conn.cursor()
+            cur.execute("SELECT idx FROM books ORDER BY idx")
+            rows = [r[0] for r in cur.fetchall()]
+            conn.close()
+            return rows
+
+        return await asyncio.to_thread(_read)
+
+    async def count_non_null(self) -> int:
+        """Count entries where result is not null."""
+        def _read():
+            conn = sqlite3.connect(self.path)
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM books WHERE result_json IS NOT NULL")
+            (n,) = cur.fetchone()
+            conn.close()
+            return n
+
+        return await asyncio.to_thread(_read)
+
+    async def count_null(self) -> int:
+        """Count entries where result is null."""
+        def _read():
+            conn = sqlite3.connect(self.path)
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM books WHERE result_json IS NULL")
+            (n,) = cur.fetchone()
+            conn.close()
+            return n
+
+        return await asyncio.to_thread(_read)
+
+    async def count_retries(self) -> int:
+        """Count all retries."""
+        def _read():
+            conn = sqlite3.connect(self.path)
+            cur = conn.cursor()
+            cur.execute("SELECT SUM(retry_count) FROM books")
+            (n,) = cur.fetchone()
+            conn.close()
+            return n or 0
+
+        return await asyncio.to_thread(_read)
+
+    async def count_ingested(self) -> int:
+        """Count everything in the table."""
+        def _read():
+            conn = sqlite3.connect(self.path)
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM books")
+            (n,) = cur.fetchone()
+            conn.close()
+            return n
+        return await asyncio.to_thread(_read)
+
+    async def count_trailing_nulls(self, limit: int = 100) -> int:
+        """Count the current consecutive null streak at the tail of the table."""
+        def _read():
+            conn = sqlite3.connect(self.path)
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT result_json FROM books
+                ORDER BY idx DESC
+                LIMIT ?
+            """, (limit,))
+            rows = cur.fetchall()
+            conn.close()
+            count = 0
+            for (result_json,) in rows:
+                if result_json is None:
+                    count += 1
+                else:
+                    break
+            return count
+        return await asyncio.to_thread(_read)
 
 
-# -----------------------------
-# RETRY LOGIC
-# -----------------------------
-async def async_retry(coro, max_attempts=5, base_backoff=1.5):
-    """Async retry function decorator for A"""
-    attempt = 1
-    while True:
-        try:
-            return await coro()
+class GoogleBooksIngestor:
+    """
+    DNA replication inspired Google Books ingest orchestrator,
+    featuring a 'leading' ingestor to fetch data by iterating through the listed ISBNs
+    and 'lagging' corrector to retry the ISBNs which have null results.
+    """
+    def __init__(self, db, isbns, requests_per_sec=5, num_workers=3):
+        self.db = db
+        self.isbns = isbns
+        self.total = len(isbns)
+        self.num_workers = num_workers
 
-        except aiohttp.ClientResponseError as exc:
-            # Retry only 5xx or 429
-            if exc.status not in (*range(500, 600), 429):
-                raise
-            error = exc
+        self.limiter = AsyncLimiter(requests_per_sec, 1)
+        self.ingest_queue = asyncio.Queue()
+        self.stop_event = asyncio.Event()
 
-        except (
-            aiohttp.ClientConnectionError,
-            aiohttp.ServerTimeoutError,
-            asyncio.TimeoutError,
-            OSError,
-        ) as exc:
-            error = exc
+        # Correction stop condition
+        self.empty_missing_streak = 0
+        self.empty_missing_threshold = 3  # stop after 3 consecutive empty checks
 
-        if attempt >= max_attempts:
-            raise error
-
-        wait = base_backoff ** attempt
-        logger.warning(
-            f"Retryable error: {error}. "
-            f"Retrying in {wait:.1f}s (attempt {attempt}/{max_attempts})"
-        )
-        await asyncio.sleep(wait)
-        attempt += 1
-
-
-# -----------------------------
-# GOOGLE BOOKS FETCH
-# -----------------------------
-async def fetch_google_book(session, isbn, rate_limiter):
-    """Fetch Google Books data using ISBNs"""
-    url = f"https://www.googleapis.com/books/v1/volumes?q=isbn:{isbn}&key={API_KEY}"
-
-    async def do_request():
-        start = asyncio.get_event_loop().time()
-
-        async with session.get(url, timeout=10) as resp:
-            latency = asyncio.get_event_loop().time() - start
-            await rate_limiter.update_latency(latency)
-
-            if resp.status == 429:
-                logger.warning("Hit 429 rate limit. Sleeping 5s.")
-                await asyncio.sleep(5)
-                raise aiohttp.ClientResponseError(
-                    resp.request_info, resp.history, status=429
-                )
-
-            if resp.status >= 500:
-                raise aiohttp.ClientResponseError(
-                    resp.request_info, resp.history, status=resp.status
-                )
-
-            if resp.status != 200:
+    # Fetch with rate limiting
+    async def fetch(self, session, isbn):
+        """Fetch Google Books data using ISBNs."""
+        url = f"https://www.googleapis.com/books/v1/volumes?q=isbn:{isbn}"
+        async with self.limiter:
+            try:
+                async with session.get(url, timeout=10) as r:
+                    if r.status != 200:
+                        return None
+                    data = await r.json()
+                    return data["items"][0] if "items" in data else None
+            except (aiohttp.ClientError, asyncio.TimeoutError, json.JSONDecodeError, KeyError):
                 return None
 
-            data = await resp.json()
-            return data.get("items", [None])[0]
+    # Ingestion worker (leading)
+    async def ingest_worker(self, name):
+        """Primary ingest worker(s)."""
+        logger.info(f"{name} started")
+        async with aiohttp.ClientSession() as session:
+            while not self.stop_event.is_set():
+                try:
+                    idx = await asyncio.wait_for(self.ingest_queue.get(), timeout=1)
+                except asyncio.TimeoutError:
+                    continue
 
-    result = await async_retry(do_request)
-    await rate_limiter.maybe_sleep()
-    return result
+                if idx is None:
+                    self.ingest_queue.task_done()
+                    break
 
+                entry = self.isbns[idx]
+                result = await self.fetch(session, entry["value"])
+                await self.db.save_result(idx, entry, result)
 
-async def worker(session, queue, batch, counter, rate_limiter):
-    """Create worker for extraction jobs."""
-    while True:
-        item = await queue.get()
-        if item is None:
-            queue.task_done()
-            return
+                null_streak = await self.db.count_trailing_nulls()
+                if null_streak >= NS_THRESHOLD:
+                    logger.warning(f"Last {NS_THRESHOLD} results all null — stopping pipeline.")
+                    self.stop_event.set()
 
-        idx, isbn_entry = item
-        isbn = isbn_entry["value"]
+                self.ingest_queue.task_done()
 
-        gb = await fetch_google_book(session, isbn, rate_limiter)
+        logger.info(f"{name} stopped")
 
-        batch.append({
-            "idx": idx,
-            "isbn": isbn,
-            "type": isbn_entry["type"],
-            "ol_eid": isbn_entry["eid"],
-            "ol_wid": isbn_entry["wid"],
-            "result": gb
-        })
+    # Correction worker (trailing)
+    async def correction_worker(self):
+        """Retry cases where result is null with exponential backoff."""
+        logger.info("Correction worker started")
+        async with aiohttp.ClientSession() as session:
+            while not self.stop_event.is_set():
+                missing = await self.db.get_missing(limit=50)
 
-        counter["count"] += 1
-        queue.task_done()
+                if not missing:
+                    self.empty_missing_streak += 1
+                    if self.empty_missing_streak >= self.empty_missing_threshold:
+                        logger.info("Correction worker: no missing rows for a while, stopping.")
+                        self.stop_event.set()
+                        break
 
+                    await asyncio.sleep(5)
+                    continue
 
-# SQLITE HELPERS
-async def save_batch(db, batch):
-    """Save batch of extracted data to SQLite"""
-    async with db.execute("BEGIN"):
-        for entry in batch:
-            await db.execute(
-                """
-                INSERT OR REPLACE INTO google_books
-                (idx, isbn, type, ol_eid, ol_wid, result_json)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    entry["idx"],
-                    entry["isbn"],
-                    entry["type"],
-                    entry["ol_eid"],
-                    entry["ol_wid"],
-                    json.dumps(entry["result"])
-                )
-            )
-    await db.commit()
+                self.empty_missing_streak = 0
 
+                for idx, isbn, retry_count in missing:
+                    if retry_count >= MAX_RETRIES:
+                        continue
+                    backoff = 2
+                    while not self.stop_event.is_set():
+                        result = await self.fetch(session, isbn)
+                        if result:
+                            await self.db.update_result(idx, result)
+                            break
 
-async def get_resume_index(db):
-    """Find index to resume fetch from."""
-    async with db.execute("SELECT MAX(idx) FROM google_books") as cur:
-        row = await cur.fetchone()
-        return 0 if row[0] is None else row[0] + 1
+                        await self.db.increment_retry(idx)
+                        await asyncio.sleep(backoff + random.random())
+                        backoff = min(backoff * 2, 60)
 
+        logger.info("Correction worker stopped")
 
-async def progress_monitor(total, counter):
-    """Async progress bar (tdqm)"""
-    with tqdm_asyncio(total=total, desc="Fetching Google Books") as pbar:
-        last = 0
-        while True:
-            await asyncio.sleep(0.2)
-            current = counter["count"]
-            pbar.update(current - last)
-            last = current
+    # Dashboard
+    async def dashboard(self):
+        """CLI dashboard for progress monitoring."""
+        logger.info("Dashboard started")
+        start_time = asyncio.get_event_loop().time()
+        initial_done = await self.db.count_non_null()
 
-            if current >= total:
-                break
+        with Live(refresh_per_second=2) as live:
+            while not self.stop_event.is_set():
+                done = await self.db.count_non_null()
+                missing = await self.db.count_null()
+                retries = await self.db.count_retries()
+                ingested = await self.db.count_ingested()
+                null_streak = await self.db.count_trailing_nulls()
 
+                elapsed = asyncio.get_event_loop().time() - start_time
+                delta = done - initial_done
+                rate = delta / elapsed if elapsed > 0 else 0
+                remaining = self.total - done
+                eta_sec = remaining / rate if rate > 0 else float("inf")
+                eta_str = f"{eta_sec/3600:.1f}h" if eta_sec != float("inf") else "—"
+                hit_rate = done / ingested if ingested > 0 else 0
 
-async def ingest_isbns(isbns, db_path):
-    """Ingest Google Books data into SQLite"""
-    db = await aiosqlite.connect(db_path)
+                table = Table(title="Google Books Ingestion Status")
+                table.add_column("Metric")
+                table.add_column("Value")
 
-    # Enable WAL mode
-    await db.execute("PRAGMA journal_mode=WAL;")
-    await db.execute("PRAGMA synchronous=NORMAL;")
+                table.add_row("Total ISBNs", str(self.total))
+                table.add_row("Completed", str(done))
+                table.add_row("Missing", str(missing))
+                table.add_row("Retries", str(retries))
+                table.add_row("Progress", f"{done/self.total:.2%}")
+                table.add_row("Rate", f"{rate:.1f} ISBN/s")
+                table.add_row("ETA", eta_str)
+                table.add_row("Hit rate", f"{hit_rate:.1%}")
+                table.add_row("Null streak", str(null_streak))
 
-    await db.execute(
-        """
-        CREATE TABLE IF NOT EXISTS google_books (
-            idx INTEGER PRIMARY KEY,
-            isbn TEXT,
-            type TEXT,
-            ol_eid TEXT,
-            ol_wid TEXT,
-            result_json TEXT
-        )
-        """
-    )
-    await db.commit()
+                live.update(table)
+                await asyncio.sleep(1)
 
-    start_idx = await get_resume_index(db)
-    logger.info(f"Resuming at index {start_idx} of {len(isbns)}")
+        logger.info("Dashboard stopped")
 
-    remaining = len(isbns) - start_idx
-    counter = {"count": 0}
+    # Orchestration
+    async def run(self):
+        """Main orchestration function."""
+        existing = await self.db.existing_indices()
+        start_idx = max(existing) + 1 if existing else 0
+        logger.info(f"Resuming ingestion at index {start_idx}")
 
-    queue = asyncio.Queue()
-    batch = []
-    rate_limiter = RateLimiter(alpha=0.3)
-
-    connector = aiohttp.TCPConnector(limit=CONCURRENCY)
-    async with aiohttp.ClientSession(connector=connector) as session:
+        for idx in range(start_idx, self.total):
+            self.ingest_queue.put_nowait(idx)
 
         workers = [
-            asyncio.create_task(worker(session, queue, batch, counter, rate_limiter))
-            for i in range(CONCURRENCY)
+            asyncio.create_task(self.ingest_worker(f"W{i}"))
+            for i in range(self.num_workers)
         ]
+        correction = asyncio.create_task(self.correction_worker())
+        dash = asyncio.create_task(self.dashboard())
 
-        for idx in range(start_idx, len(isbns)):
-            await queue.put((idx, isbns[idx]))
+        # Wait for either queue completion or an early stop signal
+        queue_done = asyncio.create_task(self.ingest_queue.join())
+        stop_triggered = asyncio.create_task(self.stop_event.wait())
+        await asyncio.wait([queue_done, stop_triggered], return_when=asyncio.FIRST_COMPLETED)
+
+        # Cancel whichever didn't finish
+        queue_done.cancel()
+        stop_triggered.cancel()
+
+        self.stop_event.set()  # ensure everything winds down
 
         for _ in workers:
-            await queue.put(None)
+            self.ingest_queue.put_nowait(None)
 
-        progress_task = asyncio.create_task(progress_monitor(remaining, counter))
+        await asyncio.gather(*workers, return_exceptions=True)
+        await asyncio.gather(correction, dash, return_exceptions=True)
 
-        while any(not w.done() for w in workers):
-            await asyncio.sleep(1)
+        logger.info("Ingestion complete.")
 
-            if len(batch) >= BATCH_SIZE:
-                await save_batch(db, batch)
-                batch.clear()
 
-        if batch:
-            await save_batch(db, batch)
+async def main():
+    """Run pipeline."""
+    isbns = load_isbns(OL_EDITIONS_JSON)
+    db = GoogleBooksDB(DB_PATH)
 
-        await asyncio.gather(*workers)
-        await progress_task
+    ingestor = GoogleBooksIngestor(
+        db=db,
+        isbns=isbns,
+        requests_per_sec=5,
+        num_workers=3
+    )
 
-    await db.close()
+    await ingestor.run()
+
+asyncio.run(main())
 
 
 if __name__ == "__main__":
-    isbn_list = load_isbns(EXT_DATA_DIR / "ol_editions.json")
-    asyncio.run(ingest_isbns(isbn_list, EXT_DATA_DIR / "googlebooks.db"))
+    asyncio.run(main())
