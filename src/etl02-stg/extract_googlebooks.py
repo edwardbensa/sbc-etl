@@ -6,21 +6,19 @@ import json
 import random
 import sqlite3
 from pathlib import Path
-from typing import Optional, Dict, Any, List, Tuple
-
+from typing import Dict, Any, List, Tuple
 import aiohttp
+import aiosqlite
 from aiolimiter import AsyncLimiter
 from loguru import logger
 from rich.live import Live
 from rich.table import Table
-
-from src.config import EXT_DATA_DIR
+from src.config import EXT_DATA_DIR, gcloud_key
 
 
 DB_PATH = EXT_DATA_DIR / "googlebooks.db"
 OL_EDITIONS_JSON = EXT_DATA_DIR / "ol_editions.json"
-
-REQUESTS_PER_SECOND = 5
+REQUESTS_PER_SECOND = 1.5
 NUM_INGEST_WORKERS = 3
 MAX_RETRIES = 5
 NS_THRESHOLD = 25 # Null streak threshold
@@ -69,30 +67,6 @@ class GoogleBooksDB:
         """)
         conn.commit()
         conn.close()
-
-    async def save_result(self, idx: int, entry: Dict[str, Any], result: Optional[dict]):
-        """Save results to table atomically."""
-        def _write():
-            conn = sqlite3.connect(self.path)
-            cur = conn.cursor()
-            cur.execute("""
-                INSERT OR REPLACE INTO books
-                (idx, isbn, type, ol_eid, ol_wid, result_json, last_attempt, retry_count)
-                VALUES (?, ?, ?, ?, ?, ?, datetime('now'),
-                        COALESCE((SELECT retry_count FROM books WHERE idx = ?), 0))
-            """, (
-                idx,
-                entry["value"],
-                entry["type"],
-                entry["eid"],
-                entry["wid"],
-                json.dumps(result) if result else None,
-                idx,
-            ))
-            conn.commit()
-            conn.close()
-
-        await asyncio.to_thread(_write)
 
     async def update_result(self, idx: int, result: dict):
         """Update results in table atomically."""
@@ -225,42 +199,89 @@ class GoogleBooksDB:
 
 class GoogleBooksIngestor:
     """
-    DNA replication inspired Google Books ingest orchestrator,
-    featuring a 'leading' ingestor to fetch data by iterating through the listed ISBNs
-    and 'lagging' corrector to retry the ISBNs which have null results.
+    DNA replication inspired Google Books ingest orchestrator.
+    Now with a dedicated writer worker to prevent SQLite locking.
     """
-    def __init__(self, db, isbns, requests_per_sec=5, num_workers=3):
+    def __init__(self, db, isbns, requests_per_sec=REQUESTS_PER_SECOND, num_workers=3):
         self.db = db
         self.isbns = isbns
         self.total = len(isbns)
         self.num_workers = num_workers
 
+        # Set slightly below 100 QPM limit (1.66 rps)
         self.limiter = AsyncLimiter(requests_per_sec, 1)
         self.ingest_queue = asyncio.Queue()
+        self.write_queue = asyncio.Queue()
         self.stop_event = asyncio.Event()
 
-        # Correction stop condition
         self.empty_missing_streak = 0
-        self.empty_missing_threshold = 3  # stop after 3 consecutive empty checks
+        self.empty_missing_threshold = 3 
 
-    # Fetch with rate limiting
     async def fetch(self, session, isbn):
-        """Fetch Google Books data using ISBNs."""
-        url = f"https://www.googleapis.com/books/v1/volumes?q=isbn:{isbn}"
+        """Fetch Google Books data with explicit error handling."""
+        url = f"https://www.googleapis.com/books/v1/volumes?q=isbn:{isbn}&key={gcloud_key}"
         async with self.limiter:
             try:
+                # Jitter to prevent burst collisions
+                await asyncio.sleep(random.uniform(0.1, 0.4))
+
                 async with session.get(url, timeout=10) as r:
+                    if r.status == 429:
+                        logger.error("429 Too Many Requests: Google is throttling.")
+                        return "RATE_LIMITED"
+
                     if r.status != 200:
                         return None
+
                     data = await r.json()
                     return data["items"][0] if "items" in data else None
-            except (aiohttp.ClientError, asyncio.TimeoutError, json.JSONDecodeError, KeyError):
+
+            except (aiohttp.ClientError, asyncio.TimeoutError):
+                return "RETRY_SIGNAL"
+            except Exception as e: # pylint: disable=W0718
+                logger.error(f"Unexpected error: {e}")
                 return None
 
-    # Ingestion worker (leading)
+    async def writer_worker(self):
+        """Single-threaded consumer that handles all disk I/O."""
+        logger.info("Writer worker started")
+        async with aiosqlite.connect(self.db.path) as conn:
+            while not self.stop_event.is_set() or not self.write_queue.empty():
+                try:
+                    # idx, entry, result, is_retry (bool)
+                    idx, entry, result, is_retry = await asyncio.wait_for(
+                        self.write_queue.get(), timeout=1.0
+                    )
+
+                    res_json = json.dumps(result) if result else None
+
+                    if is_retry:
+                        # Logic for correction worker
+                        await conn.execute("""
+                            UPDATE books SET result_json = ?, last_attempt = datetime('now')
+                            WHERE idx = ?
+                        """, (res_json, idx))
+                    else:
+                        # Logic for leading ingestor
+                        await conn.execute("""
+                            INSERT OR REPLACE INTO books 
+                            (idx, isbn, type, ol_eid, ol_wid, result_json, last_attempt, retry_count)
+                            VALUES (?, ?, ?, ?, ?, ?, datetime('now'),
+                                    COALESCE((SELECT retry_count FROM books WHERE idx = ?), 0))
+                        """, (idx, entry["value"], entry["type"], entry["eid"], 
+                              entry["wid"], res_json, idx))
+
+                    await conn.commit()
+                    self.write_queue.task_done()
+                except asyncio.TimeoutError:
+                    continue
+        logger.info("Writer worker stopped")
+
     async def ingest_worker(self, name):
-        """Primary ingest worker(s)."""
+        """Primary ingest worker using session-bound streak and write queue."""
         logger.info(f"{name} started")
+        local_null_streak = 0 
+
         async with aiohttp.ClientSession() as session:
             while not self.stop_event.is_set():
                 try:
@@ -274,52 +295,55 @@ class GoogleBooksIngestor:
 
                 entry = self.isbns[idx]
                 result = await self.fetch(session, entry["value"])
-                await self.db.save_result(idx, entry, result)
 
-                null_streak = await self.db.count_trailing_nulls()
-                if null_streak >= NS_THRESHOLD:
-                    logger.warning(f"Last {NS_THRESHOLD} results all null — stopping pipeline.")
+                if result == "RATE_LIMITED":
+                    self.stop_event.set()
+                    self.ingest_queue.put_nowait(idx)
+                    self.ingest_queue.task_done()
+                    break
+
+                if result == "RETRY_SIGNAL":
+                    self.ingest_queue.put_nowait(idx)
+                    self.ingest_queue.task_done()
+                    continue
+
+                # Hand off to writer instead of blocking on DB
+                await self.write_queue.put((idx, entry, result, False))
+
+                local_null_streak = 0 if result else local_null_streak + 1
+                if local_null_streak >= NS_THRESHOLD:
+                    logger.warning(f"{name}: Null streak threshold reached.")
                     self.stop_event.set()
 
                 self.ingest_queue.task_done()
 
-        logger.info(f"{name} stopped")
-
-    # Correction worker (trailing)
     async def correction_worker(self):
-        """Retry cases where result is null with exponential backoff."""
+        """Retry null results with backoff and feed the write queue."""
         logger.info("Correction worker started")
         async with aiohttp.ClientSession() as session:
             while not self.stop_event.is_set():
                 missing = await self.db.get_missing(limit=50)
-
                 if not missing:
                     self.empty_missing_streak += 1
                     if self.empty_missing_streak >= self.empty_missing_threshold:
-                        logger.info("Correction worker: no missing rows for a while, stopping.")
-                        self.stop_event.set()
                         break
-
-                    await asyncio.sleep(5)
+                    await asyncio.sleep(10)
                     continue
 
                 self.empty_missing_streak = 0
-
                 for idx, isbn, retry_count in missing:
-                    if retry_count >= MAX_RETRIES:
+                    if retry_count >= MAX_RETRIES or self.stop_event.is_set():
                         continue
-                    backoff = 2
-                    while not self.stop_event.is_set():
-                        result = await self.fetch(session, isbn)
-                        if result:
-                            await self.db.update_result(idx, result)
-                            break
 
+                    # Manual backoff/retry logic
+                    result = await self.fetch(session, isbn)
+                    if result and result not in ["RATE_LIMITED", "RETRY_SIGNAL"]:
+                        await self.write_queue.put((idx, {"value": isbn}, result, True))
+                    else:
+                        # Use a small synchronous update via existing DB method for retries
+                        # to keep writer logic simple
                         await self.db.increment_retry(idx)
-                        await asyncio.sleep(backoff + random.random())
-                        backoff = min(backoff * 2, 60)
-
-        logger.info("Correction worker stopped")
+                        await asyncio.sleep(2)
 
     # Dashboard
     async def dashboard(self):
@@ -363,40 +387,33 @@ class GoogleBooksIngestor:
 
         logger.info("Dashboard stopped")
 
-    # Orchestration
     async def run(self):
-        """Main orchestration function."""
+        """Main orchestration."""
         existing = await self.db.existing_indices()
         start_idx = max(existing) + 1 if existing else 0
-        logger.info(f"Resuming ingestion at index {start_idx}")
 
         for idx in range(start_idx, self.total):
             self.ingest_queue.put_nowait(idx)
 
-        workers = [
-            asyncio.create_task(self.ingest_worker(f"W{i}"))
-            for i in range(self.num_workers)
-        ]
+        # Start all tasks
+        writer = asyncio.create_task(self.writer_worker())
+        workers =[asyncio.create_task(self.ingest_worker(f"W{i}")) for i in range(self.num_workers)]
         correction = asyncio.create_task(self.correction_worker())
         dash = asyncio.create_task(self.dashboard())
 
-        # Wait for either queue completion or an early stop signal
-        queue_done = asyncio.create_task(self.ingest_queue.join())
-        stop_triggered = asyncio.create_task(self.stop_event.wait())
-        await asyncio.wait([queue_done, stop_triggered], return_when=asyncio.FIRST_COMPLETED)
+        # Wait for completion or stop signal
+        await asyncio.wait(
+            [asyncio.create_task(self.ingest_queue.join()),
+             asyncio.create_task(self.stop_event.wait())],
+            return_when=asyncio.FIRST_COMPLETED
+        )
 
-        # Cancel whichever didn't finish
-        queue_done.cancel()
-        stop_triggered.cancel()
+        self.stop_event.set()
 
-        self.stop_event.set()  # ensure everything winds down
-
+        # Cleanup
         for _ in workers:
             self.ingest_queue.put_nowait(None)
-
-        await asyncio.gather(*workers, return_exceptions=True)
-        await asyncio.gather(correction, dash, return_exceptions=True)
-
+        await asyncio.gather(*workers, writer, correction, dash, return_exceptions=True)
         logger.info("Ingestion complete.")
 
 
@@ -413,8 +430,6 @@ async def main():
     )
 
     await ingestor.run()
-
-asyncio.run(main())
 
 
 if __name__ == "__main__":
