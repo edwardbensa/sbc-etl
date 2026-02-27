@@ -1,10 +1,11 @@
 """Use ISBNs from Open Library popular books to extract metadata from Google Books"""
 
 # Imports
-import asyncio
 import json
+import time
 import random
 import sqlite3
+import asyncio
 from pathlib import Path
 from typing import Dict, Any, List, Tuple
 import aiohttp
@@ -18,10 +19,11 @@ from src.config import EXT_DATA_DIR, gcloud_key
 
 DB_PATH = EXT_DATA_DIR / "googlebooks.db"
 OL_EDITIONS_JSON = EXT_DATA_DIR / "ol_editions.json"
-REQUESTS_PER_SECOND = 1.5
+REQUESTS_PER_SECOND = 1
 NUM_INGEST_WORKERS = 3
 MAX_RETRIES = 5
 NS_THRESHOLD = 25 # Null streak threshold
+RL_THRESHOLD = 5 # Consecutive rate limit threshold before halting ingestion
 
 # Load ISBNs from Open Library JSON
 def load_isbns(path: Path) -> List[Dict[str, Any]]:
@@ -200,7 +202,7 @@ class GoogleBooksDB:
 class GoogleBooksIngestor:
     """
     DNA replication inspired Google Books ingest orchestrator.
-    Now with a dedicated writer worker to prevent SQLite locking.
+    Now with adaptive rate limiting and cooldown mode.
     """
     def __init__(self, db, isbns, requests_per_sec=REQUESTS_PER_SECOND, num_workers=3):
         self.db = db
@@ -208,14 +210,49 @@ class GoogleBooksIngestor:
         self.total = len(isbns)
         self.num_workers = num_workers
 
-        # Set slightly below 100 QPM limit (1.66 rps)
-        self.limiter = AsyncLimiter(requests_per_sec, 1)
+        # Rate limiting
+        self.max_rps = requests_per_sec
+        self.current_rps = requests_per_sec
+        self.min_rps = 0.2
+        self.cooldown_factor = 0.5      # halve RPS on 429 bursts
+        self.recovery_factor = 1.1      # slow recovery
+        self.limiter = AsyncLimiter(self.current_rps, 1)
+
+        # Cooldown
+        self.cooldown_until = 0
+        self.cooldown_seconds = 30
+
+        # Global counters
+        self.rate_limit_counter = 0
+        self.empty_missing_streak = 0
+        self.empty_missing_threshold = 3
+
         self.ingest_queue = asyncio.Queue()
         self.write_queue = asyncio.Queue()
         self.stop_event = asyncio.Event()
 
-        self.empty_missing_streak = 0
-        self.empty_missing_threshold = 3 
+    def adjust_rate(self, was_rate_limited):
+        """Dynamically adjust request rate based on API feedback."""
+        old_rps = self.current_rps
+        if was_rate_limited:
+            self.current_rps = max(self.min_rps, self.current_rps * self.cooldown_factor)
+        else:
+            self.current_rps = min(self.max_rps, self.current_rps * self.recovery_factor)
+
+        if abs(self.current_rps - old_rps) > 0.01:
+            # max_rate must be >= 1 or acquire(1) will always ValueError
+            effective_rate = max(1.0, self.current_rps)
+            period = effective_rate / self.current_rps  # stretch period to slow things down
+            self.limiter = AsyncLimiter(effective_rate, period)
+            logger.info(f"Adjusted RPS → {self.current_rps:.2f}")
+
+    async def apply_cooldown_if_needed(self):
+        """Pause all workers if cooldown mode is active."""
+        now = time.time()
+        if now < self.cooldown_until:
+            await asyncio.sleep(1)
+            return True
+        return False
 
     async def fetch(self, session, isbn):
         """Fetch Google Books data with explicit error handling."""
@@ -280,13 +317,17 @@ class GoogleBooksIngestor:
     async def ingest_worker(self, name):
         """Primary ingest worker using session-bound streak and write queue."""
         logger.info(f"{name} started")
-        local_null_streak = 0 
+        local_null_streak = 0
 
         async with aiohttp.ClientSession() as session:
             while not self.stop_event.is_set():
                 try:
                     idx = await asyncio.wait_for(self.ingest_queue.get(), timeout=1)
                 except asyncio.TimeoutError:
+                    continue
+
+                # Cooldown mode check
+                if await self.apply_cooldown_if_needed():
                     continue
 
                 if idx is None:
@@ -297,10 +338,23 @@ class GoogleBooksIngestor:
                 result = await self.fetch(session, entry["value"])
 
                 if result == "RATE_LIMITED":
-                    self.stop_event.set()
+                    self.rate_limit_counter += 1
+                    logger.warning(f"{name}: Rate limit ({self.rate_limit_counter}/{RL_THRESHOLD}).")
+
+                    # Adaptive slowdown
+                    self.adjust_rate(was_rate_limited=True)
+
+                    # Requeue the ISBN
                     self.ingest_queue.put_nowait(idx)
                     self.ingest_queue.task_done()
-                    break
+
+                    # If too many 429s → enter cooldown mode
+                    if self.rate_limit_counter >= RL_THRESHOLD:
+                        logger.error(f"{name}: Entering cooldown mode for {self.cooldown_seconds}s.")
+                        self.cooldown_until = time.time() + self.cooldown_seconds
+                        self.rate_limit_counter = 0  # reset after entering cooldown
+
+                    continue
 
                 if result == "RETRY_SIGNAL":
                     self.ingest_queue.put_nowait(idx)
@@ -308,6 +362,10 @@ class GoogleBooksIngestor:
                     continue
 
                 # Hand off to writer instead of blocking on DB
+                if result not in ["RATE_LIMITED", "RETRY_SIGNAL"]:
+                    self.rate_limit_counter = 0
+                    self.adjust_rate(was_rate_limited=False)
+
                 await self.write_queue.put((idx, entry, result, False))
 
                 local_null_streak = 0 if result else local_null_streak + 1
@@ -402,11 +460,19 @@ class GoogleBooksIngestor:
         dash = asyncio.create_task(self.dashboard())
 
         # Wait for completion or stop signal
-        await asyncio.wait(
-            [asyncio.create_task(self.ingest_queue.join()),
-             asyncio.create_task(self.stop_event.wait())],
-            return_when=asyncio.FIRST_COMPLETED
-        )
+        join_task = asyncio.create_task(self.ingest_queue.join())
+        stop_task = asyncio.create_task(self.stop_event.wait())
+        pending = set()
+        try:
+            _, pending = await asyncio.wait([join_task, stop_task],
+                return_when=asyncio.FIRST_COMPLETED
+            )
+        except Exception:
+            pending = []
+            raise
+        finally:
+            for task in pending:
+                task.cancel()
 
         self.stop_event.set()
 
