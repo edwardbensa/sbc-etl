@@ -198,41 +198,62 @@ class GoogleBooksDB:
             return count
         return await asyncio.to_thread(_read)
 
-
-class GoogleBooksIngestor:
+class AdaptiveFetch:
     """
-    DNA replication inspired Google Books ingest orchestrator.
-    Now with adaptive rate limiting and cooldown mode.
+    Reusable adaptive rate limiter for async HTTP pipelines.
+
+    Wraps aiolimiter.AsyncLimiter with:
+      - Dynamic RPS adjustment based on API feedback (429s / successes)
+      - Cooldown mode after RL_THRESHOLD consecutive 429s
+      - Safe sub-1 RPS support (avoids AsyncLimiter ValueError)
+
+    Usage:
+        limiter = AdaptiveRateLimiter(max_rps=5)
+        result = await limiter.fetch(session, url)
+        # Returns response JSON, None (no result), "RATE_LIMITED", or "RETRY_SIGNAL"
     """
-    def __init__(self, db, isbns, requests_per_sec=REQUESTS_PER_SECOND, num_workers=3):
-        self.db = db
-        self.isbns = isbns
-        self.total = len(isbns)
-        self.num_workers = num_workers
 
-        # Rate limiting
-        self.max_rps = requests_per_sec
-        self.current_rps = requests_per_sec
-        self.min_rps = 0.2
-        self.cooldown_factor = 0.5      # halve RPS on 429 bursts
-        self.recovery_factor = 1.1      # slow recovery
-        self.limiter = AsyncLimiter(self.current_rps, 1)
+    def __init__(
+        self,
+        max_rps: float = 5.0,
+        min_rps: float = 0.2,
+        cooldown_factor: float = 0.5,
+        recovery_factor: float = 1.1,
+        cooldown_seconds: float = 30,
+        rl_threshold: int = 5,
+    ):
+        self.max_rps = max_rps
+        self.min_rps = min_rps
+        self.cooldown_factor = cooldown_factor
+        self.recovery_factor = recovery_factor
+        self.cooldown_seconds = cooldown_seconds
+        self.rl_threshold = rl_threshold
 
-        # Cooldown
-        self.cooldown_until = 0
-        self.cooldown_seconds = 30
+        self.current_rps = max_rps
+        self.cooldown_until: float = 0
+        self.rate_limit_counter: int = 0
+        self._limiter = self._make_limiter(self.current_rps)
 
-        # Global counters
-        self.rate_limit_counter = 0
-        self.empty_missing_streak = 0
-        self.empty_missing_threshold = 3
+    # Internal helpers
 
-        self.ingest_queue = asyncio.Queue()
-        self.write_queue = asyncio.Queue()
-        self.stop_event = asyncio.Event()
+    def _make_limiter(self, rps: float) -> AsyncLimiter:
+        """
+        Build an AsyncLimiter that safely handles sub-1 RPS.
 
-    def adjust_rate(self, was_rate_limited):
-        """Dynamically adjust request rate based on API feedback."""
+        AsyncLimiter(max_rate, time_period) sets bucket capacity = max_rate,
+        so max_rate must be >= 1 or a single acquire(1) raises ValueError.
+        For slow rates we keep capacity=1 and stretch the time window instead.
+        """
+        if rps >= 1.0:
+            return AsyncLimiter(rps, 1)
+        else:
+            return AsyncLimiter(1, 1.0 / rps)
+
+    def adjust_rate(self, was_rate_limited: bool) -> None:
+        """
+        Dynamically adjust RPS based on API feedback.
+        Only rebuilds limiter on meaningful change.
+        """
         old_rps = self.current_rps
         if was_rate_limited:
             self.current_rps = max(self.min_rps, self.current_rps * self.cooldown_factor)
@@ -240,44 +261,101 @@ class GoogleBooksIngestor:
             self.current_rps = min(self.max_rps, self.current_rps * self.recovery_factor)
 
         if abs(self.current_rps - old_rps) > 0.01:
-            # max_rate must be >= 1 or acquire(1) will always ValueError
-            effective_rate = max(1.0, self.current_rps)
-            period = effective_rate / self.current_rps  # stretch period to slow things down
-            self.limiter = AsyncLimiter(effective_rate, period)
+            self._limiter = self._make_limiter(self.current_rps)
             logger.info(f"Adjusted RPS → {self.current_rps:.2f}")
 
-    async def apply_cooldown_if_needed(self):
-        """Pause all workers if cooldown mode is active."""
-        now = time.time()
-        if now < self.cooldown_until:
+    async def conditional_cooldown(self) -> bool:
+        """Sleep 1s and return True if currently in cooldown mode."""
+        if time.time() < self.cooldown_until:
             await asyncio.sleep(1)
             return True
         return False
 
-    async def fetch(self, session, isbn):
-        """Fetch Google Books data with explicit error handling."""
-        url = f"https://www.googleapis.com/books/v1/volumes?q=isbn:{isbn}&key={gcloud_key}"
-        async with self.limiter:
+    def record_rate_limit(self, worker_name: str = "") -> bool:
+        """
+        Increment 429 counter, trigger cooldown if threshold reached.
+        Returns True if cooldown was just entered.
+        """
+        self.rate_limit_counter += 1
+        label = f"{worker_name}: " if worker_name else ""
+        logger.warning(f"{label}Rate limit ({self.rate_limit_counter}/{self.rl_threshold}).")
+        self.adjust_rate(was_rate_limited=True)
+
+        if self.rate_limit_counter >= self.rl_threshold:
+            logger.error(f"{label}Entering cooldown for {self.cooldown_seconds}s.")
+            self.cooldown_until = time.time() + self.cooldown_seconds
+            self.rate_limit_counter = 0
+            return True
+        return False
+
+    def record_success(self) -> None:
+        """Reset 429 counter and nudge RPS upward after a successful fetch."""
+        self.rate_limit_counter = 0
+        self.adjust_rate(was_rate_limited=False)
+
+    # Fetch wrapper
+    async def fetch(self, session: aiohttp.ClientSession, url: str):
+        """
+        Fetch a URL with rate limiting and jitter.
+
+        Returns:
+            dict | None       — parsed JSON body (or None if no items / non-200)
+            "RATE_LIMITED"    — HTTP 429
+            "RETRY_SIGNAL"    — network/timeout error, caller should requeue
+        """
+        async with self._limiter:
             try:
-                # Jitter to prevent burst collisions
-                await asyncio.sleep(random.uniform(0.1, 0.4))
+                await asyncio.sleep(random.uniform(0.1, 0.4))  # jitter
 
-                async with session.get(url, timeout=10) as r:
+                async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as r:
                     if r.status == 429:
-                        logger.error("429 Too Many Requests: Google is throttling.")
+                        logger.error("429 Too Many Requests.")
                         return "RATE_LIMITED"
-
                     if r.status != 200:
                         return None
 
                     data = await r.json()
-                    return data["items"][0] if "items" in data else None
+                    return data.get("items", [None])[0]
 
             except (aiohttp.ClientError, asyncio.TimeoutError):
                 return "RETRY_SIGNAL"
-            except Exception as e: # pylint: disable=W0718
-                logger.error(f"Unexpected error: {e}")
+            except Exception as e:  # pylint: disable=W0718
+                logger.error(f"Unexpected fetch error: {e}")
                 return None
+
+
+class GoogleBooksIngestor:
+    """
+    DNA replication inspired Google Books ingest orchestrator.
+    Delegates rate-limiting to AdaptiveFetch and focuses on workflow:
+    - Ingest workers: fetch data and feed write queue, with local null streak tracking
+    """
+
+    def __init__(
+        self,
+        db: GoogleBooksDB,
+        isbns: List[Dict[str, Any]],
+        requests_per_sec: float = REQUESTS_PER_SECOND,
+        num_workers: int = NUM_INGEST_WORKERS,
+    ):
+        self.db = db
+        self.isbns = isbns
+        self.total = len(isbns)
+        self.num_workers = num_workers
+
+        self.rate_limiter = AdaptiveFetch(max_rps=requests_per_sec, rl_threshold=RL_THRESHOLD)
+
+        self.empty_missing_streak = 0
+        self.empty_missing_threshold = 3
+
+        self.ingest_queue: asyncio.Queue = asyncio.Queue()
+        self.write_queue: asyncio.Queue = asyncio.Queue()
+        self.stop_event = asyncio.Event()
+
+    def _build_url(self, isbn: str) -> str:
+        return f"https://www.googleapis.com/books/v1/volumes?q=isbn:{isbn}&key={gcloud_key}"
+
+    # Workers
 
     async def writer_worker(self):
         """Single-threaded consumer that handles all disk I/O."""
@@ -285,27 +363,23 @@ class GoogleBooksIngestor:
         async with aiosqlite.connect(self.db.path) as conn:
             while not self.stop_event.is_set() or not self.write_queue.empty():
                 try:
-                    # idx, entry, result, is_retry (bool)
                     idx, entry, result, is_retry = await asyncio.wait_for(
                         self.write_queue.get(), timeout=1.0
                     )
-
                     res_json = json.dumps(result) if result else None
 
                     if is_retry:
-                        # Logic for correction worker
                         await conn.execute("""
                             UPDATE books SET result_json = ?, last_attempt = datetime('now')
                             WHERE idx = ?
                         """, (res_json, idx))
                     else:
-                        # Logic for leading ingestor
                         await conn.execute("""
-                            INSERT OR REPLACE INTO books 
+                            INSERT OR REPLACE INTO books
                             (idx, isbn, type, ol_eid, ol_wid, result_json, last_attempt, retry_count)
                             VALUES (?, ?, ?, ?, ?, ?, datetime('now'),
                                     COALESCE((SELECT retry_count FROM books WHERE idx = ?), 0))
-                        """, (idx, entry["value"], entry["type"], entry["eid"], 
+                        """, (idx, entry["value"], entry["type"], entry["eid"],
                               entry["wid"], res_json, idx))
 
                     await conn.commit()
@@ -314,7 +388,7 @@ class GoogleBooksIngestor:
                     continue
         logger.info("Writer worker stopped")
 
-    async def ingest_worker(self, name):
+    async def ingest_worker(self, name: str):
         """Primary ingest worker using session-bound streak and write queue."""
         logger.info(f"{name} started")
         local_null_streak = 0
@@ -326,8 +400,7 @@ class GoogleBooksIngestor:
                 except asyncio.TimeoutError:
                     continue
 
-                # Cooldown mode check
-                if await self.apply_cooldown_if_needed():
+                if await self.rate_limiter.conditional_cooldown():
                     continue
 
                 if idx is None:
@@ -335,25 +408,12 @@ class GoogleBooksIngestor:
                     break
 
                 entry = self.isbns[idx]
-                result = await self.fetch(session, entry["value"])
+                result = await self.rate_limiter.fetch(session, self._build_url(entry["value"]))
 
                 if result == "RATE_LIMITED":
-                    self.rate_limit_counter += 1
-                    logger.warning(f"{name}: Rate limit ({self.rate_limit_counter}/{RL_THRESHOLD}).")
-
-                    # Adaptive slowdown
-                    self.adjust_rate(was_rate_limited=True)
-
-                    # Requeue the ISBN
+                    self.rate_limiter.record_rate_limit(name)
                     self.ingest_queue.put_nowait(idx)
                     self.ingest_queue.task_done()
-
-                    # If too many 429s → enter cooldown mode
-                    if self.rate_limit_counter >= RL_THRESHOLD:
-                        logger.error(f"{name}: Entering cooldown mode for {self.cooldown_seconds}s.")
-                        self.cooldown_until = time.time() + self.cooldown_seconds
-                        self.rate_limit_counter = 0  # reset after entering cooldown
-
                     continue
 
                 if result == "RETRY_SIGNAL":
@@ -361,11 +421,7 @@ class GoogleBooksIngestor:
                     self.ingest_queue.task_done()
                     continue
 
-                # Hand off to writer instead of blocking on DB
-                if result not in ["RATE_LIMITED", "RETRY_SIGNAL"]:
-                    self.rate_limit_counter = 0
-                    self.adjust_rate(was_rate_limited=False)
-
+                self.rate_limiter.record_success()
                 await self.write_queue.put((idx, entry, result, False))
 
                 local_null_streak = 0 if result else local_null_streak + 1
@@ -393,24 +449,22 @@ class GoogleBooksIngestor:
                     if retry_count >= MAX_RETRIES or self.stop_event.is_set():
                         continue
 
-                    # Manual backoff/retry logic
-                    result = await self.fetch(session, isbn)
+                    result = await self.rate_limiter.fetch(session, self._build_url(isbn))
                     if result and result not in ["RATE_LIMITED", "RETRY_SIGNAL"]:
                         await self.write_queue.put((idx, {"value": isbn}, result, True))
                     else:
-                        # Use a small synchronous update via existing DB method for retries
-                        # to keep writer logic simple
                         await self.db.increment_retry(idx)
                         await asyncio.sleep(2)
 
-    # Dashboard
     async def dashboard(self):
         """CLI dashboard for progress monitoring."""
         logger.info("Dashboard started")
         start_time = asyncio.get_event_loop().time()
         initial_done = await self.db.count_non_null()
 
-        with Live(refresh_per_second=2) as live:
+        # redirect_stderr=False prevents rich from capturing loguru's stderr output,
+        # which causes the looping/stacked table rendering bug.
+        with Live(refresh_per_second=2, redirect_stderr=False) as live:
             while not self.stop_event.is_set():
                 done = await self.db.count_non_null()
                 missing = await self.db.count_null()
@@ -423,28 +477,29 @@ class GoogleBooksIngestor:
                 rate = delta / elapsed if elapsed > 0 else 0
                 remaining = self.total - done
                 eta_sec = remaining / rate if rate > 0 else float("inf")
-                eta_str = f"{eta_sec/3600:.1f}h" if eta_sec != float("inf") else "—"
+                eta_str = f"{eta_sec / 3600:.1f}h" if eta_sec != float("inf") else "—"
                 hit_rate = done / ingested if ingested > 0 else 0
 
-                table = Table(title="Google Books Ingestion Status")
+                table = Table(title="Google Books Ingestion")
                 table.add_column("Metric")
                 table.add_column("Value")
-
                 table.add_row("Total ISBNs", str(self.total))
                 table.add_row("Completed", str(done))
                 table.add_row("Missing", str(missing))
                 table.add_row("Retries", str(retries))
-                table.add_row("Progress", f"{done/self.total:.2%}")
+                table.add_row("Progress", f"{done / self.total:.2%}")
                 table.add_row("Rate", f"{rate:.1f} ISBN/s")
                 table.add_row("ETA", eta_str)
                 table.add_row("Hit rate", f"{hit_rate:.1%}")
                 table.add_row("Null streak", str(null_streak))
+                table.add_row("Current RPS", f"{self.rate_limiter.current_rps:.2f}")
 
                 live.update(table)
                 await asyncio.sleep(1)
 
         logger.info("Dashboard stopped")
 
+    # Orchestration
     async def run(self):
         """Main orchestration."""
         existing = await self.db.existing_indices()
@@ -453,22 +508,21 @@ class GoogleBooksIngestor:
         for idx in range(start_idx, self.total):
             self.ingest_queue.put_nowait(idx)
 
-        # Start all tasks
         writer = asyncio.create_task(self.writer_worker())
-        workers =[asyncio.create_task(self.ingest_worker(f"W{i}")) for i in range(self.num_workers)]
+        workers = [asyncio.create_task(self.ingest_worker(f"W{i}")) for i in range(self.num_workers)]
         correction = asyncio.create_task(self.correction_worker())
         dash = asyncio.create_task(self.dashboard())
 
-        # Wait for completion or stop signal
         join_task = asyncio.create_task(self.ingest_queue.join())
         stop_task = asyncio.create_task(self.stop_event.wait())
-        pending = set()
+        pending: set = set()
         try:
-            _, pending = await asyncio.wait([join_task, stop_task],
-                return_when=asyncio.FIRST_COMPLETED
+            _, pending = await asyncio.wait(
+                [join_task, stop_task],
+                return_when=asyncio.FIRST_COMPLETED,
             )
         except Exception:
-            pending = []
+            pending = set()
             raise
         finally:
             for task in pending:
@@ -476,7 +530,6 @@ class GoogleBooksIngestor:
 
         self.stop_event.set()
 
-        # Cleanup
         for _ in workers:
             self.ingest_queue.put_nowait(None)
         await asyncio.gather(*workers, writer, correction, dash, return_exceptions=True)
@@ -491,7 +544,7 @@ async def main():
     ingestor = GoogleBooksIngestor(
         db=db,
         isbns=isbns,
-        requests_per_sec=5,
+        requests_per_sec=REQUESTS_PER_SECOND,
         num_workers=3
     )
 
