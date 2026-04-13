@@ -12,7 +12,7 @@ from src.utils.ops_aura import (
     badges_relationships, book_awards_relationships, club_book_relationships,
     cleanup_nodes, sync_deletions, deduplicate_nodes, get_relationships
     )
-from src.utils.connectors import (
+from src.utils.connect import (
     connect_mongodb, close_mongodb, connect_auradb, retry, RETRYABLE_ERRORS
     )
 from src.utils.transform_for_aura import collection_label_map

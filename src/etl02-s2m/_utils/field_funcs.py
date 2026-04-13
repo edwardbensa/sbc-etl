@@ -1,34 +1,36 @@
-"""Derived fields utility functions"""
+"""Field transformation functions."""
 
 # Imports
 import os
-from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
+from datetime import datetime, timezone, timedelta
 from loguru import logger
-from .files import generate_image_filename
-from .parsers import to_datetime
-from .lookups import find_doc
+from src.utils.lookups import find_doc
+from src.utils.parsers import to_datetime
+from src.utils.files import generate_image_filename
 
 
-def generate_image_url(doc: dict, url_str: str, img_type: str,
-                       container_name: str, account_name) -> str:
-    """
-    Generates the Azure Blob Storage URL for a given document's image.
-    """
-    if img_type not in ["user", "club", "cover", "creator"]:
-        raise ValueError("Type must be either 'user', 'club', or 'cover'")
+
+def generate_image_url(doc: dict, url_str: str, img_type: str, bucket_name: str) -> str:
+    """Generates the Google Cloud Storage URL for a given document's image."""
+    valid_types = ["user", "club", "cover", "creator"]
+    if img_type not in valid_types:
+        raise ValueError(f"Type must be one of {valid_types}")
 
     try:
         if not url_str or not isinstance(url_str, str) or not url_str.strip():
             return ""
+
+        # Extract extension from the source URL
         parsed_url = urlparse(url_str)
         extension = os.path.splitext(parsed_url.path)[1] or ".jpg"
 
-        blob_name = f"{generate_image_filename(doc, img_type)}{extension}"
-        url = f"https://{account_name}.blob.core.windows.net/{container_name}/{blob_name}"
+        filename = f"{generate_image_filename(doc, img_type)}{extension}"
+        url = f"https://storage.googleapis.com/{bucket_name}/{filename}"
+
         return url
     except (KeyError, TypeError, ValueError) as e:
-        logger.error(f"Failed to generate image URL: {e}")
+        logger.error(f"Failed to generate GCS image URL: {e}")
         return ""
 
 
@@ -69,7 +71,7 @@ def generate_rlog(doc: dict):
     if start == "" and current_rstatus in ("rs1", "rs3", "rs5"):
         completed_date = to_datetime(doc["date_completed"])
         if completed_date is not None:
-            start_date = completed_date - timedelta(days=21)
+            start_date = completed_date - timedelta(days=21) # type: ignore
             start = f"rs2: {start_date.strftime(strftime_fmt)}"
 
     # Set default start and end if both blank and current_rstatus is "Read"/"Reading"/"DNF"
@@ -77,9 +79,9 @@ def generate_rlog(doc: dict):
         start_date = to_datetime("2025-10-10 10:10:10")
         end_date = to_datetime("2025-10-31 20:31:31")
         if start_date is not None:
-            start = f"rs2: {start_date.strftime(strftime_fmt)}"
+            start = f"rs2: {start_date.strftime(strftime_fmt)}" # type: ignore
         if current_rstatus != "rs2" and end_date is not None:
-            end = f"{current_rstatus}: {end_date.strftime(strftime_fmt)}"
+            end = f"{current_rstatus}: {end_date.strftime(strftime_fmt)}" # type: ignore
 
     # Create reading log
     r_log = f"{start}, {rstatus_history}" if rstatus_history != "" else start
@@ -125,13 +127,14 @@ def compute_d2r(doc):
             if start_time:
                 end_time = to_datetime(value)
                 if end_time:
-                    intervals.append(end_time - start_time)
+                    intervals.append(end_time - start_time) # type: ignore
                 start_time = None
 
     d2r = sum((i.total_seconds() / 86400 for i in intervals))
     d2r = 1 if d2r == 0 else d2r
 
     return d2r
+
 
 def compute_rr(doc, book_versions):
     """Calculate reading rates and add to user_reads."""
@@ -166,3 +169,28 @@ def compute_rr(doc, book_versions):
         read_rate = book_length / 10
 
     return read_rate
+
+
+def add_read_details(doc, book_versions):
+    """Add reading log, days to read, and read rates."""
+
+    # Skip if current_rstatus is "To Read"
+    current_rstatus = doc["rstatus_id"]
+    if current_rstatus == "rs4":
+        doc["reading_log"] = ""
+        doc.pop("rstatus_history")
+        return doc
+
+    version_id = doc.get("version_id")
+    version_doc = find_doc(book_versions, "version_id", version_id)
+
+    # Add reading log and days to read
+    doc["reading_log"] = generate_rlog(doc)
+    doc["days_to_read"] = compute_d2r(doc)
+
+    # Add read rate
+    metric = "hours" if version_doc["format"] == "audiobook" else "pages"
+    doc[f"{metric}_per_day"] = compute_rr(doc, book_versions)
+
+    doc.pop("rstatus_history")
+    return doc

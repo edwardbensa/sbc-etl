@@ -1,5 +1,5 @@
 from src.utils.ops_aura import deduplicate_nodes
-from src.utils.connectors import connect_auradb
+from src.utils.connect import connect_auradb
 from src.utils.transform_for_aura import collection_label_map
 
 neo4j_driver = connect_auradb()

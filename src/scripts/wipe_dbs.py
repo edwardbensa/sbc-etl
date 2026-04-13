@@ -2,7 +2,7 @@
 
 # Imports
 from loguru import logger
-from src.utils.connectors import connect_mongodb, close_mongodb, connect_auradb
+from src.utils.connect import connect_mongodb, close_mongodb, connect_auradb
 from src.utils.ops_aura import clear_all_nodes
 from src.utils.ops_mongo import drop_all_collections
 

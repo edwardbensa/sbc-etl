@@ -6,7 +6,7 @@ Create TTL indexes for ETL logs and batch summaries.
 from loguru import logger
 from pymongo import ASCENDING
 from pymongo.errors import PyMongoError
-from src.utils.connectors import connect_mongodb, close_mongodb
+from src.utils.connect import connect_mongodb, close_mongodb
 
 
 LOG_TTL_DAYS = 60

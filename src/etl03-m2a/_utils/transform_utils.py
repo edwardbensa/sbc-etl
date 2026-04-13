@@ -3,8 +3,8 @@
 # Imports
 from datetime import datetime
 from loguru import logger
-from .embedders import GemmaEmbedder
-from .security import decrypt_field
+from src.utils.embedders import GemmaEmbedder
+from src.utils.security import decrypt_field
 
 
 collection_label_map = {

@@ -3,7 +3,7 @@
 # Imports
 from loguru import logger
 from pymongo.errors import ConnectionFailure, ConfigurationError
-from src.utils.connectors import connect_mongodb
+from src.utils.connect import connect_mongodb
 from src.utils.security import decrypt_field, encrypt_field, latest_key_version
 
 

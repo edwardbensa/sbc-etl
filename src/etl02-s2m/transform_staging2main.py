@@ -5,10 +5,10 @@ import os
 import sys
 from pathlib import Path
 from loguru import logger
-from src.utils.ops_mongo import download_collections, load_sync_state, fetch_documents
-from src.utils.connectors import connect_azure_blob, connect_mongodb, close_mongodb
-from src.utils.transform_for_main import build_registries, transform_collection, transform_map
 from src.config import STAGING_COLL_DIR, MAIN_COLL_DIR
+from src.utils.connect import connect_gcs, connect_mongodb, close_mongodb
+from src.utils.ops_mongo import download_collections, load_sync_state, fetch_documents
+from ._utils.transform_utils import build_registries, transform_collection, TRANSFORM_MAP
 
 
 if __name__ == "__main__":
@@ -34,8 +34,8 @@ if __name__ == "__main__":
         logger.info("No new data found in staging. Signalling early pipeline stop.")
         sys.exit(10) # Early stop. Success, but nothing to process
 
-    # Blob Service Client
-    blob_acc = connect_azure_blob().account_name
+    # GCS client
+    gcs_client = connect_gcs()
 
     # Load files
     books = fetch_documents(collection=staging_db["books"],
@@ -58,7 +58,6 @@ if __name__ == "__main__":
         "subdoc_registry": subdoc_registry,
         "books": books,
         "book_versions": book_versions,
-        "blob_account": blob_acc,
     }
 
     delta_files = [f.stem for f in Path(STAGING_COLL_DIR).glob("*.json")]
@@ -67,7 +66,7 @@ if __name__ == "__main__":
         logger.info("No new deltas found. Transformation skipped.")
     else:
         # Remove map entries not in delta files
-        transform_map = {k: v for k, v in transform_map.items() if k in delta_files}
+        transform_map = {k: v for k, v in TRANSFORM_MAP.items() if k in delta_files}
 
         logger.info(f"Dynamically processing {len(delta_files)} collections...")
         for collection in delta_files:

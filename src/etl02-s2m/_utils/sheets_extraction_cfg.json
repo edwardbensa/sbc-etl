@@ -1,0 +1,60 @@
+{
+    "id_map":{
+        "books": ["book_id"],
+        "book_versions": ["version_id"],
+        "creators": ["creator_id"],
+        "creator_roles": ["name"],
+        "genres": ["name"],
+        "book_series": ["name"],
+        "awards": ["name"],
+        "publishers": ["name"],
+        "formats": ["name"],
+        "tags": ["name"],
+        "languages": ["name"],
+        "users": ["handle"],
+        "user_reads": ["ur_id"],
+        "read_statuses": ["name"],
+        "user_badges": ["name"],
+        "user_roles": ["name"],
+        "user_permissions": ["name"],
+        "clubs": ["handle"],
+        "club_members": ["club_id", "user_id"],
+        "club_member_reads": ["cmr_id"],
+        "club_reading_periods": ["club_id", "period_id"],
+        "club_period_books": ["cpb_id"],
+        "club_discussions": ["club_id", "discussion_id"],
+        "club_events": ["event_id"],
+        "club_event_types": ["name"],
+        "club_event_statuses": ["name"],
+        "club_badges": ["name"],
+        "countries": ["name"]
+    },
+    "groups": [
+        {
+            "name": "books",
+            "sheets": [
+                "books", "book_versions", "creators", "creator_roles", "genres",
+                "book_series", "awards", "publishers", "formats", "tags", "languages"
+            ]
+        },
+        {
+            "name": "users",
+            "sheets": [
+                "users", "user_reads", "read_statuses", "user_badges", "user_roles",
+                "user_permissions"
+            ]
+        },
+        {
+            "name": "clubs",
+            "sheets": [
+                "clubs", "club_members", "club_member_reads", "club_reading_periods",
+                "club_period_books", "club_discussions", "club_events",
+                "club_event_types", "club_event_statuses", "club_badges"
+            ]
+        },
+        {
+            "name": "miscellaneous",
+            "sheets": ["countries"]
+        }
+    ]
+}

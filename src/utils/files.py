@@ -3,8 +3,10 @@
 # Imports
 import os
 import sys
+import json
 import shutil
 import hashlib
+from pathlib import Path
 from loguru import logger
 
 
@@ -61,3 +63,11 @@ def generate_image_filename(doc: dict, img_type: str):
             return hash_digest
 
         raise ValueError("Missing or invalid handle for profile photo.")
+
+
+def read_json(fp: Path):
+    """Return dict from JSON."""
+    with open(fp, "r", encoding="utf-8") as f:
+        doc = json.load(f)
+
+    return doc

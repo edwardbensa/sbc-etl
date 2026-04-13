@@ -3,28 +3,59 @@
 # Imports
 import time
 import traceback
+from pathlib import Path
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
+import gspread
 from tqdm import tqdm
 from loguru import logger
+from google.auth import default
+from google.auth.impersonated_credentials import Credentials as Impersonated
 from pymongo.errors import PyMongoError
+from src.utils.files import read_json
+from src.utils.connect import connect_mongodb, retry
 from src.utils.parsers import add_hashes, find_deltas, id_docs
-from src.utils.connectors import connect_gsheet, connect_mongodb, retry
 from src.utils.ops_mongo import fetch_documents, upsert_documents, archive_delete
+from src.config import sheets_acct
+
+
+BASE_DIR = Path(__file__).resolve().parent
 
 
 class SheetSyncPipeline:
     """Google Sheets sync pipeline for extracting and loading data into Book Club ETL db."""
-    def __init__(self, db, spreadsheet, id_map, dry_run=False, workers=1): # pylint: disable=W0621
-        self.db = db
-        self.spreadsheet = spreadsheet
-        self.id_map = id_map
+    def __init__(self, dry_run=False, workers=1):
+        self.db = connect_mongodb("staging")
         self.dry_run = dry_run
         self.workers = min(workers, 5)
         self.timestamp = datetime.now(timezone.utc)
         self.batch_id = time.strftime("%Y%m%d-%H%M%S")
         self.avg_latency = 0
         self.alpha = 0.3  # smoothing factor for dynamic sleep
+
+    # Fetch Google Sheets
+    def connect_gsheet(self):
+        """Connects to Book Club DB Google Sheet and returns spreadsheet details."""
+        source_creds, _ = default()
+
+        target_creds = Impersonated(
+            source_credentials=source_creds,
+            target_principal=sheets_acct,
+            target_scopes=[
+                "https://www.googleapis.com/auth/spreadsheets",
+                "https://www.googleapis.com/auth/drive",
+            ],
+            lifetime=3600,
+        )
+
+        try:
+            gc = gspread.authorize(target_creds)
+            spreadsheet = gc.open("Book Club DB")
+            logger.info("Connected to Google Sheet")
+            return spreadsheet
+        except gspread.exceptions.APIError as e:
+            logger.error(f"APIError for sheet 'Book Club DB': {e}")
+            raise
 
     # Dynamic sleep
     def dynamic_sleep(self, latency):
@@ -87,9 +118,9 @@ class SheetSyncPipeline:
 
     # Core sync operations
     @retry(max_attempts=5, backoff=2)
-    def load_sheet(self, name):
+    def load_sheet(self, name, spreadsheet: gspread.spreadsheet.Spreadsheet):
         """Load Google Sheet."""
-        sheet = self.spreadsheet.worksheet(name)
+        sheet = spreadsheet.worksheet(name)
         start = time.time()
         records = sheet.get_all_records()
         latency = time.time() - start
@@ -122,7 +153,7 @@ class SheetSyncPipeline:
 
     # Sync one sheet
     @retry(max_attempts=3, backoff=2)
-    def sync_sheet(self, name):
+    def sync_sheet(self, name, id_map, spreadsheet):
         """Extract and sync one sheet from Book Club DB Google Sheet."""
         start_time = time.time()
         logger.info(f"Syncing sheet '{name}'...")
@@ -131,8 +162,8 @@ class SheetSyncPipeline:
         success = False
 
         try:
-            new_list = self.load_sheet(name)
-            new_list, _, new_fh = add_hashes(new_list, self.id_map[name])
+            new_list = self.load_sheet(name, spreadsheet)
+            new_list, _, new_fh = add_hashes(new_list, id_map[name])
 
             if not new_list:
                 logger.warning(f"No records found in sheet '{name}'")
@@ -206,22 +237,23 @@ class SheetSyncPipeline:
             else:
                 pass
 
-
     # Sync group (sequential or concurrent)
-    def sync_group(self, sheet_names):
+    def sync_group(self, sheet_names, id_map, spreadsheet):
         """Sequentially or concurrently sync multiple sheets."""
         start = time.time()
         results = []
 
         if self.workers > 1:
             with ThreadPoolExecutor(max_workers=self.workers) as pool:
-                for stats in tqdm(pool.map(self.sync_sheet, sheet_names),
-                                total=len(sheet_names),
-                                desc="Syncing sheets"):
+                for stats in tqdm(
+                    pool.map(lambda name: self.sync_sheet(name, id_map, spreadsheet), sheet_names),
+                    total=len(sheet_names),
+                    desc="Syncing sheets"
+                    ):
                     results.append(stats)
         else:
             for name in tqdm(sheet_names, desc="Syncing sheets"):
-                stats = self.sync_sheet(name)
+                stats = self.sync_sheet(name, id_map, spreadsheet)
                 results.append(stats)
 
         # Batch summary
@@ -244,71 +276,23 @@ class SheetSyncPipeline:
         metadata_db = self.db.client["etl_metadata"]
         metadata_db["batch_summaries"].insert_one(summary)
 
+    # Run pipeline
+    def run(self):
+        "Run full pipeline."
+        spreadsheet = self.connect_gsheet()
+        extraction_cfg = read_json(BASE_DIR / "_utils/sheets_extraction_cfg.json")
+        id_map = extraction_cfg["id_map"]
+        groups = extraction_cfg["groups"]
+
+        for group in groups:
+            logger.info(f"Syncing {group["name"]} sheets...")
+            self.sync_group(group["sheets"], id_map, spreadsheet)
+
+        logger.success("All raw collections saved to Book Club staging db.")
+
+
 
 # Run
 if __name__ == "__main__":
-    spreadsheet = connect_gsheet()
-    db = connect_mongodb("staging")
-
-    id_map = {
-        "books": ["book_id"],
-        "book_versions": ["version_id"],
-        "creators": ["creator_id"],
-        "creator_roles": ["name"],
-        "genres": ["name"],
-        "book_series": ["name"],
-        "awards": ["name"],
-        "publishers": ["name"],
-        "formats": ["name"],
-        "tags": ["name"],
-        "languages": ["name"],
-        "users": ["handle"],
-        "user_reads": ["ur_id"],
-        "read_statuses": ["name"],
-        "user_badges": ["name"],
-        "user_roles": ["name"],
-        "user_permissions": ["name"],
-        "clubs": ["handle"],
-        "club_members": ["club_id", "user_id"],
-        "club_member_reads": ["cmr_id"],
-        "club_reading_periods": ["club_id", "period_id"],
-        "club_period_books": ["cpb_id"],
-        "club_discussions": ["club_id", "discussion_id"],
-        "club_events": ["event_id"],
-        "club_event_types": ["name"],
-        "club_event_statuses": ["name"],
-        "club_badges": ["name"],
-        "countries": ["name"]
-    }
-
-    pipeline = SheetSyncPipeline(
-        db=db,
-        spreadsheet=spreadsheet,
-        id_map=id_map,
-        dry_run=False,
-        workers=4
-    )
-
-    logger.info("Syncing book sheets...")
-    pipeline.sync_group([
-        "books", "book_versions", "creators", "creator_roles", "genres",
-        "book_series", "awards", "publishers", "formats", "tags", "languages"
-    ])
-
-    logger.info("Syncing user sheets...")
-    pipeline.sync_group([
-        "users", "user_reads", "read_statuses", "user_badges",
-        "user_roles", "user_permissions"
-    ])
-
-    logger.info("Syncing club sheets...")
-    pipeline.sync_group([
-        "clubs", "club_members", "club_member_reads", "club_reading_periods",
-        "club_period_books", "club_discussions", "club_events",
-        "club_event_types", "club_event_statuses", "club_badges"
-    ])
-
-    logger.info("Syncing miscellaneous sheets...")
-    pipeline.sync_group(["countries"])
-
-    logger.success("All raw collections saved to Book Club ETL db.")
+    pipeline = SheetSyncPipeline(dry_run=False, workers=4)
+    pipeline.run()

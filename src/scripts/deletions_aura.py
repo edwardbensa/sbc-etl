@@ -1,5 +1,5 @@
 from src.utils.ops_aura import sync_deletions
-from src.utils.connectors import connect_auradb, connect_mongodb, close_mongodb
+from src.utils.connect import connect_auradb, connect_mongodb, close_mongodb
 from src.utils.parsers import to_datetime
 
 neo4j_driver = connect_auradb()

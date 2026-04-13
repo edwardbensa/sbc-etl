@@ -4,7 +4,7 @@
 import os
 from urllib.parse import urlparse
 from loguru import logger
-from src.utils.connectors import connect_mongodb, close_mongodb
+from src.utils.connect import connect_mongodb, close_mongodb
 from src.utils.ops_mongo import fetch_documents, update_inventory
 from src.utils.files import generate_image_filename
 

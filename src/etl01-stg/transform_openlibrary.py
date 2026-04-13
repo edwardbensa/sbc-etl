@@ -3,18 +3,15 @@
 # Imports
 import os
 import json
-from pathlib import Path
 import duckdb
 from loguru import logger
-from src.config import EXT_DATA_DIR
-from src.utils.ops_misc import fetch_transform
+from src.config import EXT_DATA_DIR, EXTERNAL_DIR
+from ._utils.transform_utils import fetch_transform
 
 
 # Make directory and database
-EXT_DIR = "/Volumes/Games/data"
-os.makedirs(EXT_DIR, exist_ok=True)
 os.makedirs(EXT_DATA_DIR, exist_ok=True)
-con = duckdb.connect(Path(EXT_DIR) / "openlibrary.duckdb")
+con = duckdb.connect(EXTERNAL_DIR / "openlibrary.duckdb")
 
 # Write JSONs
 for table in ["popular_works", "works", "editions"]:

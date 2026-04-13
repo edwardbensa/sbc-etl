@@ -5,15 +5,16 @@ import os
 import json
 from urllib.parse import urlparse
 from loguru import logger
-from src.utils.connectors import connect_mongodb, close_mongodb, connect_azure_blob, sync_images
+from src.utils.connect import connect_mongodb, close_mongodb, connect_gcs
 from src.utils.files import generate_image_filename
+from src.utils.ops_cloud import sync_images
 from src.utils.ops_mongo import update_inventory
 from src.config import STAGING_COLL_DIR
 
 
 # Connect to MongoDB and Azure Blob Storage
 etl_db = connect_mongodb("etl_metadata")
-blob_service_client = connect_azure_blob()
+gcs_client = connect_gcs()
 
 def run_image_sync(collection, url_field, img_type, container_name):
     """Update image inventory and sync images to Azure."""
@@ -34,7 +35,7 @@ def run_image_sync(collection, url_field, img_type, container_name):
 
         update_inventory(etl_db, img_type, doc, filename, url_field, collection)
 
-    sync_images(etl_db, blob_service_client, img_type, container_name)
+    sync_images(etl_db, gcs_client, img_type, container_name)
     logger.success("Images successfully synced to Azure containers.")
 
 

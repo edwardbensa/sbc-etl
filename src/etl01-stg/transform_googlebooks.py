@@ -88,5 +88,5 @@ for entry in processed:
 # Save books and versions
 with open(EXT_DATA_DIR / "books.json", "w", encoding="utf-8") as f:
     json.dump(books, f)
-with open(EXT_DATA_DIR / "books.json", "w", encoding="utf-8") as f:
+with open(EXT_DATA_DIR / "book_versions.json", "w", encoding="utf-8") as f:
     json.dump(versions, f)

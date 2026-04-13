@@ -3,7 +3,7 @@
 # Imports
 import json
 from loguru import logger
-from .parsers import safe_load, split_str, to_int, to_datetime, clean_documents
+from src.utils.parsers import safe_load, split_str, to_int, to_datetime, clean_documents
 
 
 def create_tables(connection, queries):

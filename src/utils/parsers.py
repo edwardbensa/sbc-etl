@@ -4,8 +4,9 @@
 import json
 import hashlib
 from datetime import datetime
+from typing import Optional, Union
 from collections import defaultdict
-from dateparser import parse
+import dateparser
 from bson.errors import InvalidId
 from bson import ObjectId
 from loguru import logger
@@ -46,34 +47,12 @@ def clean_documents(docs: list, remove_ts: bool = False):
     return clean_docs
 
 
-def to_datetime2(date_string, verbose=True):
-    """
-    Converts a date string to a datetime object.
-    Returns None if the input is None, empty, or invalid.
-    """
-    if not date_string or not isinstance(date_string, str):
-        return None
-
-    formats = [
-        '%Y-%m-%d %H:%M:%S.%f',
-        '%Y-%m-%d %H:%M:%S',
-        '%Y-%m-%d %H:%M',
-        '%Y-%m-%d',
-        '%d/%m/%Y',
-    ]
-
-    for fmt in formats:
-        try:
-            return datetime.strptime(date_string.strip(), fmt)
-        except ValueError:
-            continue
-
-    if verbose:
-        logger.error(f"Invalid date format for '{date_string}'")
-    return None
-
-
-def to_datetime(date_string, verbose=True, soft_fail=False, isofmt=False):
+def to_datetime(
+    date_string: Optional[str],
+    verbose: bool = True,
+    soft_fail: bool = False,
+    isofmt: bool = False
+    ) -> Optional[Union[datetime, str]]:
     """
     Converts a date string to a datetime object.
     Returns None if the input is None, empty, or invalid.
@@ -82,20 +61,17 @@ def to_datetime(date_string, verbose=True, soft_fail=False, isofmt=False):
         return None
 
     cleaned = date_string.strip()
-    if not any(ch.isdigit() for ch in cleaned):
+    if not cleaned or not any(ch.isdigit() for ch in cleaned):
         return None
 
     try:
-        dt = parse(cleaned)
+        dt = dateparser.parse(cleaned)
+        if dt:
+            return dt.isoformat() if isofmt else dt
     except (ValueError, TypeError):
-        dt = None
-
-    if dt is None:
         if verbose:
             logger.warning(f"Invalid date format for '{date_string}'")
         return cleaned if soft_fail else None
-
-    return dt.isoformat() if isofmt else dt
 
 
 def to_int(value):

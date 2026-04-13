@@ -1,7 +1,7 @@
 """Create Neo4j indexes and vector search for GraphRAG."""
 
 from loguru import logger
-from src.utils.connectors import connect_auradb
+from src.utils.connect import connect_auradb
 
 
 def create_aura_indexes(driver):

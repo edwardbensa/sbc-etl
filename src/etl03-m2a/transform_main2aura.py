@@ -12,7 +12,7 @@ from loguru import logger
 from pymongo.errors import PyMongoError
 from src.utils.parsers import safe_value
 from src.utils.ops_mongo import load_sync_state, fetch_documents
-from src.utils.connectors import connect_mongodb, close_mongodb, retry
+from src.utils.connect import connect_mongodb, close_mongodb, retry
 from src.utils.transform_for_aura import build_extraction_config, transform_collections
 from src.config import AURA_COLL_DIR
 
