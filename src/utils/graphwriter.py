@@ -7,6 +7,7 @@ from loguru import logger
 
 
 class GraphWriter:
+    """Tools for creating a knowledge graph in Neo4j using knowledge graph schema JSON."""
     def __init__(self, driver, kg_schema: dict, data_path: Path):
         self.driver = driver
         self.kg_schema = kg_schema
@@ -21,7 +22,7 @@ class GraphWriter:
             return []
 
         try:
-            with open(file_path, "r") as f:
+            with open(file_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 logger.info(f"Loaded {len(data)} records for entity '{entity}'.")
                 return data
@@ -36,7 +37,7 @@ class GraphWriter:
         """
         label = self.kg_schema[entity]["label"]
         nodes = self.get_kg_data(entity)
-    
+
         if not nodes:
             logger.info(f"No nodes to upsert for label '{label}'.")
             return

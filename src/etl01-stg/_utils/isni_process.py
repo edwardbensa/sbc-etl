@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from loguru import logger
 import polars as pl
-from src.config import DATA_DIR
+from src.config import EXTERNAL_DIR
 
 
 class ISNIProcessor:
@@ -20,7 +20,7 @@ class ISNIProcessor:
         self.parquet_path = input_path.with_suffix("").with_suffix(".parquet")
 
     def convert(self):
-        logger.info(f"Converting jsonld gzip to ndjson...")
+        logger.info("Converting jsonld gzip to ndjson...")
         with gzip.open(self.input_path, "rt", encoding="utf-8", errors="replace") as f_in, \
             open(self.ndjson_path, "w", encoding="utf-8") as f_out:
 
@@ -44,11 +44,11 @@ class ISNIProcessor:
     def fix_list_string(self, s) -> list:
         if s is None:
             return []
-        
+
         # If s is already a list, return it
         if isinstance(s, list):
             return s
-        
+
         # Remove newlines
         s = s.replace("\n", " ")
 
@@ -70,7 +70,7 @@ class ISNIProcessor:
         return lst
 
     def process(self, batch_size: int = 1000):
-        logger.info(f"Processing ndjson to parquet...")
+        logger.info("Processing ndjson to parquet...")
         lf = (
             pl.scan_ndjson(self.ndjson_path, infer_schema_length=batch_size)
             .explode("@graph")
@@ -98,7 +98,7 @@ class ISNIProcessor:
         self.process()
 
         # Process names
-        logger.info(f"Post-processing names column...")
+        logger.info("Post-processing names column...")
         df = pl.read_parquet(self.parquet_path)
         names = df.select("names").to_series().to_list()
         names = [self.fix_list_string(str(name)) for name in names]
@@ -113,5 +113,5 @@ class ISNIProcessor:
         logger.success(f"Pipeline complete. Runtime: {end - start:.2f} seconds")
 
 
-processor = ISNIProcessor(DATA_DIR / "ISNI_persons.jsonld.gz")
+processor = ISNIProcessor(EXTERNAL_DIR / "isni/ISNI_persons.jsonld.gz")
 processor.run()
