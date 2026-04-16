@@ -309,157 +309,151 @@
   ],
   "relationships": [
     {
-      "source": "postcodes",
-      "from": {"Postcode": "ladcd"},
-      "to": {"LocalAuthority": "_id"},
+      "filename": "postcodes",
+      "source": {"Postcode": "ladcd"},
+      "target": {"LocalAuthority": "_id"},
       "type": "IN_LA"
     },
     {
-      "source": "local_authorities",
-      "from": {"LocalAuthority": "ctycd"},
-      "to": {"County": "_id"},
+      "filename": "local_authorities",
+      "source": {"LocalAuthority": "ctycd"},
+      "target": {"County": "_id"},
       "type": "IN_COUNTY"
     },
     {
-      "source": "local_authorities",
-      "from": {"LocalAuthority": "icbcd"},
-      "to": {"ICB": "_id"},
+      "filename": "local_authorities",
+      "source": {"LocalAuthority": "icbcd"},
+      "target": {"ICB": "_id"},
       "type": "IN_ICB"
     },
     {
-      "source": "local_authorities",
-      "from": {"LocalAuthority": "rgncd"},
-      "to": {"Region": "_id"},
+      "filename": "local_authorities",
+      "source": {"LocalAuthority": "rgncd"},
+      "target": {"Region": "_id"},
       "type": "IN_REGION"
     },
     {
-      "source": "local_authorities",
-      "from": {"LocalAuthority": "nhsercd"},
-      "to": {"NHSEnglandRegion": "_id"},
+      "filename": "local_authorities",
+      "source": {"LocalAuthority": "nhsercd"},
+      "target": {"NHSEnglandRegion": "_id"},
       "type": "IN_NHSER"
     },
     {
-      "source": "local_authorities",
-      "from": {"LocalAuthority": "_id"},
-      "to": {"LADPopulation": "ladcd"},
+      "filename": "local_authorities",
+      "source": {"LocalAuthority": "_id"},
+      "target": {"LADPopulation": "ladcd"},
       "type": "HAS_POPULATION",
       "is_time_series": true,
       "timestamp": "year"
     },
     {
-      "source": "counties",
-      "from": {"County": "rgncd"},
-      "to": {"Region": "_id"},
+      "filename": "counties",
+      "source": {"County": "rgncd"},
+      "target": {"Region": "_id"},
       "type": "IN_REGION"
     },
     {
-      "source": "locations",
-      "from": {"Location": "postcode"},
-      "to": {"Postcode": "_id"},
+      "filename": "locations",
+      "source": {"Location": "postcode"},
+      "target": {"Postcode": "_id"},
       "type": "IN_POSTCODE"
     },
     {
-      "source": "locations",
-      "from": {"Location": "providerId"},
-      "to": {"Provider": "_id"},
+      "filename": "locations",
+      "source": {"Location": "providerId"},
+      "target": {"Provider": "_id"},
       "type": "OF_PROVIDER"
     },
     {
-      "source": "locations",
-      "from": {"Location": "serviceUserBands"},
-      "to": {"ServiceUserBand": "name"},
+      "filename": "locations",
+      "source": {"Location": "serviceUserBands"},
+      "target": {"ServiceUserBand": "name"},
       "type": "HAS_SERVICES_FOR"
     },
     {
-      "source": "locations",
-      "from": {"Location": "serviceTypes"},
-      "to": {"ServiceType": "name"},
+      "filename": "locations",
+      "source": {"Location": "serviceTypes"},
+      "target": {"ServiceType": "name"},
       "type": "HAS_SERVICE_TYPE"
     },
     {
-      "source": "locations",
-      "from": {"Location": "type"},
-      "to": {"OrganisationType": "name"},
+      "filename": "locations",
+      "source": {"Location": "type"},
+      "target": {"OrganisationType": "name"},
       "type": "OF_ORG_TYPE"
     },
     {
-      "source": "locations",
-      "from": {"Location": "brandId"},
-      "to": {"Brand": "_id"},
+      "filename": "locations",
+      "source": {"Location": "brandId"},
+      "target": {"Brand": "_id"},
       "type": "OF_BRAND"
     },
     {
-      "source": "locations",
-      "from": {"Location": "primaryInspectionCategory"},
-      "to": {"InspectionCategory": "name"},
+      "filename": "locations",
+      "source": {"Location": "primaryInspectionCategory"},
+      "target": {"InspectionCategory": "name"},
       "type": "HAS_INSPECTION_CATEGORY"
     },
     {
-      "source": "locations",
-      "from": {"Location": "_id"},
-      "to": {"LocationRating": "locationId"},
+      "filename": "locations",
+      "source": {"Location": "_id"},
+      "target": {"LocationRating": "locationId"},
       "type": "HAS_RATING",
       "is_time_series": true,
       "timestamp": "publicationDate",
       "discriminators": ["reportType", "serviceGroup"],
-      "properties": {
-        "date": {"type": "date"},
-        "overallRating": {"type": "string"}
-      }
+      "properties": ["date", "overallRating"]
     },
     {
-      "source": "providers",
-      "from": {"Provider": "postcode"},
-      "to": {"Postcode": "_id"},
+      "filename": "providers",
+      "source": {"Provider": "postcode"},
+      "target": {"Postcode": "_id"},
       "type": "IN_POSTCODE"
     },
     {
-      "source": "providers",
-      "from": {"Provider": "type"},
-      "to": {"OrganisationType": "name"},
+      "filename": "providers",
+      "source": {"Provider": "type"},
+      "target": {"OrganisationType": "name"},
       "type": "OF_ORG_TYPE"
     },
     {
-      "source": "providers",
-      "from": {"Provider": "primaryInspectionCategory"},
-      "to": {"InspectionCategory": "name"},
+      "filename": "providers",
+      "source": {"Provider": "primaryInspectionCategory"},
+      "target": {"InspectionCategory": "name"},
       "type": "HAS_INSPECTION_CATEGORY"
     },
     {
-      "source": "providers",
-      "from": {"Provider": "_id"},
-      "to": {"ProviderRating": "providerId"},
+      "filename": "providers",
+      "source": {"Provider": "_id"},
+      "target": {"ProviderRating": "providerId"},
       "type": "HAS_RATING",
       "is_time_series": true,
       "timestamp": "publicationDate",
       "discriminators": ["reportType", "serviceGroup"],
-      "properties": {
-        "date": {"type": "date"},
-        "overallRating": {"type": "string"}
-      }
+      "properties": ["date", "overallRating"]
     },
     {
-      "source": "location_ratings",
-      "from": {"LocationRating": "serviceGroup"},
-      "to": {"ServiceGroup": "name"},
+      "filename": "location_ratings",
+      "source": {"LocationRating": "serviceGroup"},
+      "target": {"ServiceGroup": "name"},
       "type": "IN_SERVICE_GROUP"
     },
     {
-      "source": "location_ratings",
-      "from": {"LocationRating": "reportType"},
-      "to": {"ReportType": "name"},
+      "filename": "location_ratings",
+      "source": {"LocationRating": "reportType"},
+      "target": {"ReportType": "name"},
       "type": "OF_REPORT_TYPE"
     },
     {
-      "source": "provider_ratings",
-      "from": {"ProviderRating": "serviceGroup"},
-      "to": {"ServiceGroup": "name"},
+      "filename": "provider_ratings",
+      "source": {"ProviderRating": "serviceGroup"},
+      "target": {"ServiceGroup": "name"},
       "type": "IN_SERVICE_GROUP"
     },
     {
-      "source": "provider_ratings",
-      "from": {"ProviderRating": "reportType"},
-      "to": {"ReportType": "name"},
+      "filename": "provider_ratings",
+      "source": {"ProviderRating": "reportType"},
+      "target": {"ReportType": "name"},
       "type": "OF_REPORT_TYPE"
     }
   ]
