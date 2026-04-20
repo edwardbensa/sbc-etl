@@ -9,16 +9,16 @@
         "ol_wid": {"type": "string", "description": "Open Library work ID for the book."},
         "title": {"type": "string", "description": "Title of the book."},
         "author": {"type": "list", "description": "List of authors of the book."},
-        "genre": {"type": "string", "description": "Genres the books belongs to."},
+        "genre": {"type": "list", "description": "Genres the books belong to."},
         "series": {"type": "string", "description": "Series to which the book belongs."},
         "series_idx": {"type": "integer", "description": "Index of the book in its series."},
         "description": {"type": "string", "description": "Description of the book."},
         "first_publication_date": {"type": "datetime", "description": "Date of first publication of the book."},
-        "tags": {"type": "string", "description": "Tags associated with the book."},
+        "tags": {"type": "list", "description": "Tags associated with the book."},
         "awards": {"type": "list", "description": "List of awards received by the book. Format: [{name: string, category: string, status: string, year: integer}]"},
         "contributors": {"type": "list", "description": "List of contributors to the book."},
         "date_added": {"type": "datetime", "description": "Date when the book was added to the database."},
-        "updatedAt": {"type": "datetime", "description": "Date when the book was last updated."}
+        "updated_at": {"type": "datetime", "description": "Date when the book was last updated."}
       }
     },
     {
@@ -28,200 +28,184 @@
       "properties": {
         "_id": {"type": "string", "description": "Unique custom identifier for the book version. Tied to the parent book's _id and the unique identifier for the version (e.g. ISBN)."},
         "book_id": {"type": "string", "description": "Reference to the parent book entity."},
-        "version_number": {"type": "integer", "description": "Version number of the book."},
         "title": {"type": "string", "description": "Title of the book version."},
         "isbn_10": {"type": "string", "description": "ISBN-10 of the book version."},
         "isbn_13": {"type": "string", "description": "ISBN-13 of the book version."},
         "asin": {"type": "string", "description": "ASIN of the book version."},
         "ol_eid": {"type": "string", "description": "Open Library edition ID for the book version."},
         "gb_vid": {"type": "string", "description": "Google Books volume ID for the book version."},
-        "genre": {"type": "string", "description": "Genres the book version belongs to."},
-        "series": {"type": "string", "description": "Series to which the book version belongs."},
-        "series_idx": {"type": "integer", "description": "Index of the book version in its series."},
+        "edition": {"type": "string", "description": "Edition information for the book version."},
+        "format": {"type": "string", "description": "Format of the book version."},
+        "release_date": {"type": "datetime", "description": "Date of release for the book version."},
+        "page_count": {"type": "integer", "description": "Number of pages in the book version."},
+        "length": {"type": "float", "description": "Length of the book version."},
         "description": {"type": "string", "description": "Description of the book version."},
-        "first_publication_date": {"type": "datetime", "description": "Date of first publication of the book version."},
-        "tags": {"type": "string", "description": "Tags associated with the book version."},
-        "ctycd": {"type": "string"},
-        "rgncd": {"type": "string"},
-        "icbcd": {"type": "string"},
-        "nhsercd": {"type": "string"},
-        "lat": {"type": "float"},
-        "long": {"type": "float"},
-        "updatedAt": {"type": "date"}
+        "publisher": {"type": "string", "description": "Publisher of the book version."},
+        "language": {"type": "string", "description": "Language of the book version."},
+        "translator": {"type": "list", "description": "Translator(s) of the book version."},
+        "narrator": {"type": "list", "description": "Narrator(s) of the book version."},
+        "illustrator": {"type": "list", "description": "Illustrator(s) of the book version."},
+        "cover_artist": {"type": "list", "description": "Cover artist(s) of the book version."},
+        "editor": {"type": "list", "description": "Editors(s) of the book version."},
+        "cover_url": {"type": "float", "description": "URL of the book version's cover."},
+        "date_added": {"type": "float", "description": "Date when the book version was added to the database."},
+        "updated_at": {"type": "datetime", "description": "Date when the book version was last updated."}
       }
     },
     {
-      "label": "County",
-      "filename": "counties",
-      "description": "Counties in the UK (May 2025), with associated region code",
+      "label": "Creator",
+      "filename": "creators",
+      "description": "Creators of books in the database.",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "rgncd": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "_id": {"type": "string", "description": "Unique custom identifier for the creator. Tied to the ISNI of the creator."},
+        "firstname": {"type": "string", "description": "First name of the creator."},
+        "lastname": {"type": "string", "description": "Last name of the creator."},
+        "bio": {"type": "string", "description": "Biography of the creator."},
+        "website": {"type": "string", "description": "Website of the creator."},
+        "roles": {"type": "list", "description": "Roles of the creator."},
+        "photo_url": {"type": "string", "description": "URL of the creator's photo."},
+        "updated_at": {"type": "datetime", "description": "Date when the creator was last updated."}
       }
     },
     {
-      "label": "ICB",
-      "filename": "icbs",
-      "description": "Integrated Care Boards in England (May 2025), with associated region code",
+      "label": "CreatorRole",
+      "filename": "creator_roles",
+      "description": "Roles a creator plays and making a book or book version (e.g. author, translator).",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "_id": {"type": "string", "description": "Unique custom identifier for the creator role."},
+        "name": {"type": "string", "description": "Name of the role (e.g. author, translator)."},
+        "updated_at": {"type": "datetime", "description": "Date when the creator role was last updated."}
       }
     },
     {
-      "label": "Region",
-      "filename": "regions",
-      "description": "Regions in the UK (May 2025)",
+      "label": "Genre",
+      "filename": "genres",
+      "description": "Genres that book entities belong to (e.g. classics, science fition).",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "_id": {"type": "ObjectId", "description": "ObjectId identifier for the genre."},
+        "name": {"type": "string", "description": "Name of the genre."},
+        "updated_at": {"type": "datetime", "description": "Date when the genre was last updated."}
       }
     },
     {
-      "label": "NHSEnglandRegion",
-      "filename": "nhser",
-      "description": "NHS England regions (May 2025)",
+      "label": "BookSeries",
+      "filename": "book_series",
+      "description": "Series that book entities belong to.",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "_id": {"type": "string", "description": "Unique custom identifier for the series. Tied to the ISNI of the authors."},
+        "name": {"type": "string", "description": "Name of the book series."},
+        "updated_at": {"type": "datetime", "description": "Date when the book series was last updated."}
       }
     },
     {
-      "label": "Location",
-      "filename": "locations",
-      "description": "Locations of CQC-regulated services in the UK, with associated provider, brand, service types, service user bands and inspection categories",
+      "label": "Language",
+      "filename": "languages",
+      "description": "Language that book versions are written in.",
+      "properties": {
+        "_id": {"type": "string", "description": "Unique custom identifier for the series. Tied to the ISNI of the authors."},
+        "name": {"type": "string", "description": "Name of the language (e.g. English)"},
+        "code": {"type": "string", "description": "Language code (e.g. en)"},
+        "origin": {"type": "string", "description": "Origin of the language (e.g. Africa)"},
+        "updated_at": {"type": "datetime", "description": "Date when the language record was last updated."}
+      }
+    },
+    {
+      "label": "Award",
+      "filename": "awards",
+      "description": "Awards given to books or creators.",
       "properties": {
         "_id": {"type": "string"},
-        "odsCode": {"type": "string"},
         "name": {"type": "string"},
-        "type": {"type": "string"},
-        "dormant": {"type": "string"},
-        "isCareHome": {"type": "string"},
-        "careHomeBedCount": {"type": "integer"},
-        "inspectionDirectorate": {"type": "string"},
-        "primaryInspectionCategory": {"type": "string"},
-        "regulatedActivities": {"type": "list"},
-        "serviceTypes": {"type": "list"},
-        "serviceUserBands": {"type": "list"},
-        "address": {"type": "string"},
-        "city": {"type": "string"},
-        "postcode": {"type": "string"},
-        "parliamentaryConstituency": {"type": "string"},
-        "lat": {"type": "float"},
-        "long": {"type": "float"},
+        "org": {"type": "string"},
+        "description": {"type": "string"},
         "url": {"type": "string"},
-        "providerId": {"type": "string"},
-        "brandId": {"type": "string"},
-        "hscaStartDate": {"type": "date"},
-        "updatedAt": {"type": "date"}
+        "categories": {"type": "list"},
+        "statuses": {"type": "list"},
+        "year_started": {"type": "integer"},
+        "year_ended": {"type": "integer"},
+        "updated_at": {"type": "datetime"}
       }
     },
     {
-      "label": "Provider",
-      "filename": "providers",
-      "description": "Providers of CQC-regulated services in the UK, with associated organisation type, inspection category and ratings",
+      "label": "Publisher",
+      "filename": "publishers",
+      "description": "Publishers of the book versions.",
       "properties": {
         "_id": {"type": "string"},
         "name": {"type": "string"},
-        "type": {"type": "string"},
-        "dormant": {"type": "string"},
-        "inspectionDirectorate": {"type": "string"},
-        "primaryInspectionCategory": {"type": "string"},
-        "address": {"type": "string"},
-        "city": {"type": "string"},
-        "postcode": {"type": "string"},
-        "parliamentaryConstituency": {"type": "string"},
-        "lat": {"type": "float"},
-        "long": {"type": "float"},
-        "phone": {"type": "string"},
+        "description": {"type": "string"},
         "url": {"type": "string"},
-        "hscaStartDate": {"type": "date"},
-        "updatedAt": {"type": "date"}
+        "updated_at": {"type": "datetime"}
       }
     },
     {
-      "label": "LocationRating",
-      "filename": "location_ratings",
-      "description": "Ratings for CQC-regulated locations, with associated report type and service group",
-      "properties": {
-        "_id": {"type": "string"},
-        "locationId": {"type": "string"},
-        "reportType": {"type": "string"},
-        "serviceGroup": {"type": "string"},
-        "ratingSafe": {"type": "string"},
-        "ratingEffective": {"type": "string"},
-        "ratingCaring": {"type": "string"},
-        "ratingResponsive": {"type": "string"},
-        "ratingWellLed": {"type": "string"},
-        "ratingOverall": {"type": "string"},
-        "inheritedRating": {"type": "string"},
-        "publicationDate": {"type": "date"},
-        "updatedAt": {"type": "date"}
-      }
-    },
-    {
-      "label": "ProviderRating",
-      "filename": "provider_ratings",
-      "description": "Ratings for providers of CQC-regulated services, with associated report type and service group",
-      "properties": {
-        "_id": {"type": "string"},
-        "providerId": {"type": "string"},
-        "reportType": {"type": "string"},
-        "serviceGroup": {"type": "string"},
-        "ratingSafe": {"type": "string"},
-        "ratingEffective": {"type": "string"},
-        "ratingCaring": {"type": "string"},
-        "ratingResponsive": {"type": "string"},
-        "ratingWellLed": {"type": "string"},
-        "ratingOverall": {"type": "string"},
-        "inheritedRating": {"type": "string"},
-        "publicationDate": {"type": "date"},
-        "updatedAt": {"type": "date"}
-      }
-    },
-    {
-      "label": "ServiceType",
-      "filename": "service_types",
-      "description": "Service types for CQC-regulated locations",
+      "label": "Format",
+      "filename": "formats",
+      "description": "Book version formats (e.g. Kindle, paperback, etc.)",
       "properties": {
         "_id": {"type": "string"},
         "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "updated_at": {"type": "datetime"}
       }
     },
     {
-      "label": "ServiceGroup",
-      "filename": "service_groups",
-      "description": "Service groups for CQC-regulated locations",
+      "label": "Tag",
+      "filename": "tags",
+      "description": "Tags for categorising book entities (e.g. bestseller status, content warnings, adaptations, subgenres, etc.)",
       "properties": {
         "_id": {"type": "string"},
         "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "updated_at": {"type": "datetime"}
       }
     },
     {
-      "label": "ServiceUserBand",
-      "filename": "service_user_bands",
-      "description": "Service user bands for CQC-regulated locations",
+      "label": "User",
+      "filename": "users",
+      "description": "Users signed up to the book club database platform.",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "_id": {"type": "ObjectId"},
+        "handle": {"type": "string"},
+        "city": {"type": "string"},
+        "state": {"type": "string"},
+        "country": {"type": "string"},
+        "current_reading_goal": {"type": "integer"},
+        "preferred_genres": {"type": "list", "description": "Genres the user would like to be recommended more of."},
+        "forbidden_genres": {"type": "list", "description": "Genres the user never wants to be recommended."},
+        "date_joined": {"type": "datetime"},
+        "updated_at": {"type": "datetime"}
       }
     },
     {
-      "label": "InspectionCategory",
-      "filename": "inspection_categories",
-      "description": "Inspection categories for CQC-regulated locations",
+      "label": "Club",
+      "filename": "clubs",
+      "description": "Clubs in the book club database platform.",
       "properties": {
-        "_id": {"type": "string"},
+        "_id": {"type": "ObjectId"},
+        "handle": {"type": "string"},
         "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "description": {"type": "string"},
+        "preferred_genres": {"type": "list", "description": "Genres the club is primarily into."},
+        "visibility": {"type": "string"},
+        "date_created": {"type": "datetime"},
+        "updated_at": {"type": "datetime"}
+      }
+    },
+    {
+      "label": "ClubReadingPeriod",
+      "filename": "club_reading_periods",
+      "description": "Reading periods for book clubs",
+      "properties": {
+        "_id": {"type": "ObjectId"},
+        "club_id": {"type": "ObjectId"},
+        "period_id": {"type": "ObjectId"},
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "start_date": {"type": "datetime"},
+        "end_date": {"type": "datetime"},
+        "max_books": {"type": "integer"},
+        "created_by": {"type": "string"},
+        "period_status": {"type": "string"},
+        "updated_at": {"type": "datetime"}
       }
     },
     {
@@ -231,7 +215,7 @@
       "properties": {
         "_id": {"type": "string"},
         "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "updated_at": {"type": "datetime"}
       }
     },
     {
@@ -241,7 +225,7 @@
       "properties": {
         "_id": {"type": "string"},
         "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "updated_at": {"type": "datetime"}
       }
     },
     {
@@ -251,7 +235,7 @@
       "properties": {
         "_id": {"type": "string"},
         "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "updated_at": {"type": "datetime"}
       }
     },
     {
@@ -261,7 +245,7 @@
       "properties": {
         "_id": {"type": "string"},
         "name": {"type": "string"},
-        "updatedAt": {"type": "date"}
+        "updated_at": {"type": "datetime"}
       }
     },
     {
@@ -282,7 +266,7 @@
         "80-84": {"type": "integer"},
         "85-89": {"type": "integer"},
         "90+": {"type": "integer"},
-        "updatedAt": {"type": "date"}
+        "updated_at": {"type": "datetime"}
       }
     },
     {
@@ -303,7 +287,7 @@
         "80-84": {"type": "list"},
         "85-89": {"type": "list"},
         "90+": {"type": "list"},
-        "updatedAt": {"type": "date"}
+        "updated_at": {"type": "datetime"}
       }
     }
   ],

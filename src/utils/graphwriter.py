@@ -201,3 +201,33 @@ class GraphWriter:
             except Exception as e:
                 logger.error(f"Failed to upsert time-series relationships for '{rel_type}': {e}")
                 raise
+
+    def upsert_ts_relationships2(self, tx, relationship_map: dict):
+
+
+        query = f"""
+            UNWIND $rows AS row
+
+            // 1. MERGE the time-series node
+            MATCH (m:MainNode {id: row.mainId})
+            MERGE (ts:TimeSeries {
+                mainId: row.mainId,
+                timestamp: row.timestamp,
+                discriminators: row.discriminators
+            })
+            SET ts += row.payload
+            MERGE (m)-[:HAS]->(ts)
+
+            // 2. Collect all nodes for this discriminator group
+            WITH m, row.discriminators AS disc
+            MATCH (m)-[:HAS]->(t:TimeSeries)
+            WHERE t.discriminators = disc
+            WITH m, disc, t
+            ORDER BY t.timestamp ASC
+            WITH m, disc, collect(t) AS chain
+
+            // 3. Rebuild NEXT chain for this discriminator group
+            UNWIND range(0, size(chain)-2) AS i
+            WITH chain[i] AS a, chain[i+1] AS b
+            MERGE (a)-[r:NEXT]->(b)
+            """
