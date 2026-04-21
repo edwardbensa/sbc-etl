@@ -8,14 +8,14 @@
         "_id": {"type": "string", "description": "Unique custom identifier for the book. Tied to the ISNI of the authors."},
         "ol_wid": {"type": "string", "description": "Open Library work ID for the book."},
         "title": {"type": "string", "description": "Title of the book."},
-        "author": {"type": "list", "description": "List of authors of the book."},
+        "authors": {"type": "list", "description": "List of authors of the book."},
         "genre": {"type": "list", "description": "Genres the books belong to."},
         "series": {"type": "string", "description": "Series to which the book belongs."},
         "series_idx": {"type": "integer", "description": "Index of the book in its series."},
         "description": {"type": "string", "description": "Description of the book."},
         "first_publication_date": {"type": "datetime", "description": "Date of first publication of the book."},
         "tags": {"type": "list", "description": "Tags associated with the book."},
-        "awards": {"type": "list", "description": "List of awards received by the book. Format: [{name: string, category: string, status: string, year: integer}]"},
+        "awards": {"type": "list", "description": "List of awards (names) received by the book."},
         "contributors": {"type": "list", "description": "List of contributors to the book."},
         "date_added": {"type": "datetime", "description": "Date when the book was added to the database."},
         "updated_at": {"type": "datetime", "description": "Date when the book was last updated."}
@@ -42,11 +42,11 @@
         "description": {"type": "string", "description": "Description of the book version."},
         "publisher": {"type": "string", "description": "Publisher of the book version."},
         "language": {"type": "string", "description": "Language of the book version."},
-        "translator": {"type": "list", "description": "Translator(s) of the book version."},
-        "narrator": {"type": "list", "description": "Narrator(s) of the book version."},
-        "illustrator": {"type": "list", "description": "Illustrator(s) of the book version."},
-        "cover_artist": {"type": "list", "description": "Cover artist(s) of the book version."},
-        "editor": {"type": "list", "description": "Editors(s) of the book version."},
+        "translators": {"type": "list", "description": "Translator(s) of the book version."},
+        "narrators": {"type": "list", "description": "Narrator(s) of the book version."},
+        "illustrators": {"type": "list", "description": "Illustrator(s) of the book version."},
+        "cover_artists": {"type": "list", "description": "Cover artist(s) of the book version."},
+        "editors": {"type": "list", "description": "Editors(s) of the book version."},
         "cover_url": {"type": "float", "description": "URL of the book version's cover."},
         "date_added": {"type": "float", "description": "Date when the book version was added to the database."},
         "updated_at": {"type": "datetime", "description": "Date when the book version was last updated."}
@@ -114,16 +114,16 @@
       "filename": "awards",
       "description": "Awards given to books or creators.",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "org": {"type": "string"},
-        "description": {"type": "string"},
-        "url": {"type": "string"},
-        "categories": {"type": "list"},
-        "statuses": {"type": "list"},
-        "year_started": {"type": "integer"},
-        "year_ended": {"type": "integer"},
-        "updated_at": {"type": "datetime"}
+        "_id": {"type": "ObjectId", "description": "Unique identifier for the award."},
+        "name": {"type": "string", "description": "Official name of the award."},
+        "org": {"type": "string", "description": "Organisation or institution responsible for granting the award."},
+        "description": {"type": "string", "description": "Summary of what the award recognises and its significance."},
+        "url": {"type": "string", "description": "Official website or reference link for the award."},
+        "categories": {"type": "list", "description": "List of award categories (e.g. Best Novel, Best Debut)."},
+        "statuses": {"type": "list", "description": "Possible statuses for award entries (e.g. nominated, shortlisted, winner)."},
+        "year_started": {"type": "integer", "description": "Year the award was first established."},
+        "year_ended": {"type": "integer", "description": "Year the award was discontinued, if applicable."},
+        "updated_at": {"type": "datetime", "description": "Date when the award record was last updated."}
       }
     },
     {
@@ -131,11 +131,11 @@
       "filename": "publishers",
       "description": "Publishers of the book versions.",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "description": {"type": "string"},
-        "url": {"type": "string"},
-        "updated_at": {"type": "datetime"}
+        "_id": {"type": "ObjectId", "description": "Unique identifier for the publisher."},
+        "name": {"type": "string", "description": "Official name of the publishing company."},
+        "description": {"type": "string", "description": "Brief overview of the publisher, its history, or focus areas."},
+        "url": {"type": "string", "description": "Official website or reference link for the publisher."},
+        "updated_at": {"type": "datetime", "description": "Date when the publisher record was last updated."}
       }
     },
     {
@@ -143,9 +143,9 @@
       "filename": "formats",
       "description": "Book version formats (e.g. Kindle, paperback, etc.)",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "updated_at": {"type": "datetime"}
+        "_id": {"type": "string", "description": "Unique identifier for the format."},
+        "name": {"type": "string", "description": "Name of the book format (e.g. hardcover, audiobook)."},
+        "updated_at": {"type": "datetime", "description": "Date when the format record was last updated."}
       }
     },
     {
@@ -153,9 +153,9 @@
       "filename": "tags",
       "description": "Tags for categorising book entities (e.g. bestseller status, content warnings, adaptations, subgenres, etc.)",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "updated_at": {"type": "datetime"}
+        "_id": {"type": "string", "description": "Unique identifier for the tag."},
+        "name": {"type": "string", "description": "Name of the tag used for categorisation."},
+        "updated_at": {"type": "datetime", "description": "Date when the tag record was last updated."}
       }
     },
     {
@@ -163,16 +163,16 @@
       "filename": "users",
       "description": "Users signed up to the book club database platform.",
       "properties": {
-        "_id": {"type": "ObjectId"},
-        "handle": {"type": "string"},
-        "city": {"type": "string"},
-        "state": {"type": "string"},
-        "country": {"type": "string"},
-        "current_reading_goal": {"type": "integer"},
+        "_id": {"type": "ObjectId", "description": "Unique identifier for the user."},
+        "handle": {"type": "string", "description": "Public username chosen by the user."},
+        "city": {"type": "string", "description": "City where the user resides."},
+        "state": {"type": "string", "description": "State or region where the user resides."},
+        "country": {"type": "string", "description": "Country where the user resides."},
+        "current_reading_goal": {"type": "integer", "description": "Number of books the user aims to read in the current period."},
         "preferred_genres": {"type": "list", "description": "Genres the user would like to be recommended more of."},
         "forbidden_genres": {"type": "list", "description": "Genres the user never wants to be recommended."},
-        "date_joined": {"type": "datetime"},
-        "updated_at": {"type": "datetime"}
+        "date_joined": {"type": "datetime", "description": "Date when the user created their account."},
+        "updated_at": {"type": "datetime", "description": "Date when the user record was last updated."}
       }
     },
     {
@@ -180,14 +180,14 @@
       "filename": "clubs",
       "description": "Clubs in the book club database platform.",
       "properties": {
-        "_id": {"type": "ObjectId"},
-        "handle": {"type": "string"},
-        "name": {"type": "string"},
-        "description": {"type": "string"},
-        "preferred_genres": {"type": "list", "description": "Genres the club is primarily into."},
-        "visibility": {"type": "string"},
-        "date_created": {"type": "datetime"},
-        "updated_at": {"type": "datetime"}
+        "_id": {"type": "ObjectId", "description": "Unique identifier for the club."},
+        "handle": {"type": "string", "description": "Public handle or short identifier for the club."},
+        "name": {"type": "string", "description": "Full name of the club."},
+        "description": {"type": "string", "description": "Summary of the club's purpose, theme, or activities."},
+        "preferred_genres": {"type": "list", "description": "Genres the club is primarily interested in."},
+        "visibility": {"type": "string", "description": "Visibility level of the club (e.g. public, private)."},
+        "date_created": {"type": "datetime", "description": "Date when the club was created."},
+        "updated_at": {"type": "datetime", "description": "Date when the club record was last updated."}
       }
     },
     {
@@ -195,132 +195,146 @@
       "filename": "club_reading_periods",
       "description": "Reading periods for book clubs",
       "properties": {
-        "_id": {"type": "ObjectId"},
-        "club_id": {"type": "ObjectId"},
-        "period_id": {"type": "ObjectId"},
-        "name": {"type": "string"},
-        "description": {"type": "string"},
-        "start_date": {"type": "datetime"},
-        "end_date": {"type": "datetime"},
-        "max_books": {"type": "integer"},
-        "created_by": {"type": "string"},
-        "period_status": {"type": "string"},
-        "updated_at": {"type": "datetime"}
+        "_id": {"type": "ObjectId", "description": "Unique identifier for the reading period."},
+        "club_id": {"type": "ObjectId", "description": "Identifier of the club this reading period belongs to."},
+        "name": {"type": "string", "description": "Name of the reading period."},
+        "description": {"type": "string", "description": "Summary of the reading period’s theme or purpose."},
+        "start_date": {"type": "datetime", "description": "Date when the reading period begins."},
+        "end_date": {"type": "datetime", "description": "Date when the reading period ends."},
+        "max_books": {"type": "integer", "description": "Maximum number of books allowed for the period."},
+        "created_by": {"type": "string", "description": "Identifier of the user who created the reading period."},
+        "status": {"type": "string", "description": "Current status of the reading period (e.g. active, completed)."},
+        "updated_at": {"type": "datetime", "description": "Date when the reading period record was last updated."}
       }
     },
     {
-      "label": "InspectionDirectorate",
-      "filename": "inspection_directorates",
-      "description": "Inspection directorates for CQC-regulated locations",
+      "label": "ClubEvent",
+      "filename": "club_events",
+      "description": "Events for book clubs",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "updated_at": {"type": "datetime"}
+        "_id": {"type": "ObjectId", "description": "Unique identifier for the event."},
+        "name": {"type": "string", "description": "Name of the event."},
+        "description": {"type": "string", "description": "Summary of the event’s purpose or activities."},
+        "start_date": {"type": "datetime", "description": "Date and time when the event begins."},
+        "end_date": {"type": "datetime", "description": "Date and time when the event ends."},
+        "type": {"type": "string", "description": "Type of event (e.g. meetup, discussion, livestream)."},
+        "created_by": {"type": "string", "description": "Identifier of the user who created the event."},
+        "status": {"type": "string", "description": "Current status of the event (e.g. scheduled, completed)."},
+        "updated_at": {"type": "datetime", "description": "Date when the event record was last updated."}
       }
     },
     {
-      "label": "ReportType",
-      "filename": "report_types",
-      "description": "Report types for CQC inspections",
+      "label": "Badge",
+      "filename": "badges",
+      "description": "Badges for users and clubs in the book club platform",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "updated_at": {"type": "datetime"}
+        "_id": {"type": "string", "description": "Unique identifier for the badge."},
+        "name": {"type": "string", "description": "Name of the badge."},
+        "category": {"type": "string", "description": "Category the badge belongs to (e.g. reading, community)."},
+        "description": {"type": "string", "description": "Explanation of what the badge represents or rewards."},
+        "type": {"type": "string", "description": "Type of badge (e.g. user badge, club badge)."},
+        "updated_at": {"type": "datetime", "description": "Date when the badge record was last updated."}
       }
     },
     {
-      "label": "OrganisationType",
-      "filename": "org_types",
-      "description": "Organisation types for providers of CQC-regulated services",
+      "label": "Country",
+      "filename": "countries",
+      "description": "Countries users are from and books are published in.",
       "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "updated_at": {"type": "datetime"}
-      }
-    },
-    {
-      "label": "Brand",
-      "filename": "brands",
-      "description": "Brands for providers of CQC-regulated services",
-      "properties": {
-        "_id": {"type": "string"},
-        "name": {"type": "string"},
-        "updated_at": {"type": "datetime"}
-      }
-    },
-    {
-      "label": "LADPopulation",
-      "filename": "lad_populations",
-      "description": "Population counts by age group for local authorities in the UK, with associated year",
-      "properties": {
-        "_id": {"type": "string"},
-        "ladcd": {"type": "string"},
-        "year": {"type": "integer"},
-        "population": {"type": "integer"},
-        "50-54": {"type": "integer"},
-        "55-59": {"type": "integer"},
-        "60-64": {"type": "integer"},
-        "65-69": {"type": "integer"},
-        "70-74": {"type": "integer"},
-        "75-79": {"type": "integer"},
-        "80-84": {"type": "integer"},
-        "85-89": {"type": "integer"},
-        "90+": {"type": "integer"},
-        "updated_at": {"type": "datetime"}
-      }
-    },
-    {
-      "label": "LADLifeExpectancy",
-      "filename": "lad_life_expectancy",
-      "description": "Life expectancy at birth by age group for local authorities in the UK, with associated year",
-      "properties": {
-        "_id": {"type": "string"},
-        "ladcd": {"type": "string"},
-        "start_year": {"type": "integer"},
-        "interval": {"type": "string"},
-        "50-54": {"type": "list"},
-        "55-59": {"type": "list"},
-        "60-64": {"type": "list"},
-        "65-69": {"type": "list"},
-        "70-74": {"type": "list"},
-        "75-79": {"type": "list"},
-        "80-84": {"type": "list"},
-        "85-89": {"type": "list"},
-        "90+": {"type": "list"},
-        "updated_at": {"type": "datetime"}
+        "_id": {"type": "string", "description": "Unique identifier for the country (e.g. ISO code)."},
+        "name": {"type": "string", "description": "Official name of the country."},
+        "updated_at": {"type": "datetime", "description": "Date when the country record was last updated."}
       }
     }
   ],
   "relationships": [
     {
-      "filename": "postcodes",
-      "source": {"Postcode": "ladcd"},
-      "target": {"LocalAuthority": "_id"},
-      "type": "IN_LA"
+      "filename": "creators",
+      "source": {"label": "Creator", "property": "_id", "property_source": "node"},
+      "target": {"label": "Book", "property": "authors", "property_source": "node"},
+      "type": "AUTHORED"
     },
     {
-      "filename": "local_authorities",
-      "source": {"LocalAuthority": "ctycd"},
-      "target": {"County": "_id"},
-      "type": "IN_COUNTY"
+      "filename": "creators",
+      "source": {"Creator": "_id"},
+      "target": {"Book": "contributors"},
+      "type": "CONTRIBUTED_TO"
     },
     {
-      "filename": "local_authorities",
-      "source": {"LocalAuthority": "icbcd"},
-      "target": {"ICB": "_id"},
-      "type": "IN_ICB"
+      "filename": "creators",
+      "source": {"Creator": "_id"},
+      "target": {"BookVersion": "narrators"},
+      "type": "NARRATED"
     },
     {
-      "filename": "local_authorities",
-      "source": {"LocalAuthority": "rgncd"},
-      "target": {"Region": "_id"},
-      "type": "IN_REGION"
+      "filename": "creators",
+      "source": {"Creator": "_id"},
+      "target": {"BookVersion": "translators"},
+      "type": "TRANSLATED"
     },
     {
-      "filename": "local_authorities",
-      "source": {"LocalAuthority": "nhsercd"},
-      "target": {"NHSEnglandRegion": "_id"},
-      "type": "IN_NHSER"
+      "filename": "creators",
+      "source": {"Creator": "_id"},
+      "target": {"BookVersion": "illustrators"},
+      "type": "ILLUSTRATED"
+    },
+    {
+      "filename": "creators",
+      "source": {"Creator": "_id"},
+      "target": {"BookVersion": "editors"},
+      "type": "EDITED"
+    },
+    {
+      "filename": "creators",
+      "source": {"Creator": "_id"},
+      "target": {"BookVersion": "cover_artists"},
+      "type": "MADE_COVER_ART_FOR"
+    },
+    {
+      "filename": "books",
+      "source": {"Book": "genre"},
+      "target": {"Genre": "name"},
+      "type": "HAS_GENRE"
+    },
+    {
+      "filename": "books",
+      "source": {"Book": "series_id"},
+      "target": {"Series": "_id"},
+      "type": "IN_SERIES"
+    },
+    {
+      "filename": "books",
+      "source": {"Book": "tags"},
+      "target": {"Tag": "name"},
+      "type": "HAS_TAG"
+    },
+    {
+      "filename": "books",
+      "source": {"Book": "awards"},
+      "target": {"Award": "_id"},
+      "type": "HAS_AWARD",
+      "properties": {
+        "source": "file",
+        "relationship_properties": ["awards.category", "awards.status", "awards.year"]
+      }
+    },
+    {
+      "filename": "books",
+      "source": {"Book": "_id"},
+      "target": {"BookVersion": "book_id"},
+      "type": "HAS_VERSION"
+    },
+    {
+      "filename": "book_versions",
+      "source": {"BookVersion": "book_id"},
+      "target": {"Book": "_id"},
+      "type": "VERSION_OF"
+    },
+    {
+      "filename": "book_versions",
+      "source": {"BookVersion": "publisher_id"},
+      "target": {"Publisher": "_id"},
+      "type": "VERSION_OF"
     },
     {
       "filename": "local_authorities",
@@ -329,54 +343,6 @@
       "type": "HAS_POPULATION",
       "is_time_series": true,
       "timestamp": "year"
-    },
-    {
-      "filename": "counties",
-      "source": {"County": "rgncd"},
-      "target": {"Region": "_id"},
-      "type": "IN_REGION"
-    },
-    {
-      "filename": "locations",
-      "source": {"Location": "postcode"},
-      "target": {"Postcode": "_id"},
-      "type": "IN_POSTCODE"
-    },
-    {
-      "filename": "locations",
-      "source": {"Location": "providerId"},
-      "target": {"Provider": "_id"},
-      "type": "OF_PROVIDER"
-    },
-    {
-      "filename": "locations",
-      "source": {"Location": "serviceUserBands"},
-      "target": {"ServiceUserBand": "name"},
-      "type": "HAS_SERVICES_FOR"
-    },
-    {
-      "filename": "locations",
-      "source": {"Location": "serviceTypes"},
-      "target": {"ServiceType": "name"},
-      "type": "HAS_SERVICE_TYPE"
-    },
-    {
-      "filename": "locations",
-      "source": {"Location": "type"},
-      "target": {"OrganisationType": "name"},
-      "type": "OF_ORG_TYPE"
-    },
-    {
-      "filename": "locations",
-      "source": {"Location": "brandId"},
-      "target": {"Brand": "_id"},
-      "type": "OF_BRAND"
-    },
-    {
-      "filename": "locations",
-      "source": {"Location": "primaryInspectionCategory"},
-      "target": {"InspectionCategory": "name"},
-      "type": "HAS_INSPECTION_CATEGORY"
     },
     {
       "filename": "locations",

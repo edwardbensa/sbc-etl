@@ -116,24 +116,28 @@ class GraphWriter:
 
     def upsert_ts_relationships(self, tx, relationship_map: dict):
         """
-        Upserts chained time-series relationships into Neo4j based on the provided relationship map.
-        Each relationship is defined by a source label, target label, and relationship type.
-        Relationship type is only between the main entity and the earliest entry in the time-series chain.
-        Subsequent relationships in the chain are set to NEXT, sorted by the defined timestamp property.
-        Time series chains connecting to the main entity are split based on unique discriminator combinations.
-        Time-series relationships are not pruned to preserve historical data.
+        Efficient, atomic upsert of time-series relationships.
+
+        - Groups target nodes by discriminator combinations
+        - Sorts each group by timestamp
+        - Rebuilds the NEXT chain atomically
+        - Connects source to oldest target using the specified relationship type
+        - Supports relationship properties
         """
+
         # Extract node labels, ids, relationship type
         source_label, source_id = list(relationship_map["source"].items())[0]
         target_label, target_id = list(relationship_map["target"].items())[0]
         rel_type = relationship_map["type"]
 
-        # Verify time series
-        if not relationship_map.get("time_series"):
-            logger.error(f"Relationship '{rel_type}' is missing 'time_series' definition.")
-            raise ValueError(f"Relationship '{rel_type}' is missing 'time_series' definition.")
+        if not relationship_map.get("is_time_series"):
+            raise ValueError(f"Relationship '{rel_type}' must have is_time_series: true")
 
-        # Extract source _ids
+        timestamp_prop = relationship_map["timestamp"]
+        discriminators = relationship_map.get("discriminators", [])
+        rel_props = relationship_map.get("properties", [])
+
+        # Load source documents
         source_filename = relationship_map["filename"]
         source_docs = self.get_kg_data(source_filename)
         _ids = [i["_id"] for i in source_docs]
@@ -141,93 +145,83 @@ class GraphWriter:
         if not _ids:
             return
 
-        # Extract timestamp, disciminators, relationship properties
-        timestamp_prop = relationship_map["timestamp"]
-        discriminators = relationship_map.get("discriminators", [])
-        relationship_properties = relationship_map.get("relationship_properties", [])
+        # Load all target documents
+        target_docs = self.get_kg_data(target_label)
 
-        # Assemble lists of documents to chain together based on unique discriminator combinations
-        # Each list is sorted by the timestamp property to create a time-series chain
-        # Get unique combinations of discriminator values across all documents
-        combinations = self.get_discriminator_combinations(source_docs, discriminators)
-        
+        # Group by discriminator combinations
+        def combo_key(doc):
+            return tuple(doc.get(d) for d in discriminators)
 
-        # Build queries
-        # For each unique combination of discriminator values, build a query to create a time-series chain of relationships
-        # Query 1: Create relationship between main entity and earliest entry in time-series chain for each unique discriminator combination
-        # Query 2: Create NEXT relationships between subsequent entries in the time-series chain for each unique discriminator combination
+        groups = {}
+        for doc in target_docs:
+            groups.setdefault(combo_key(doc), []).append(doc)
 
-        queries = []
-        for combination in combinations:
-            # Build a WHERE clause to filter documents matching the current combination of discriminator values
-            where_clause = " AND ".join([f"source.{discriminators[i]} = '{combination[i]}'" for i in range(len(discriminators))])
+        # Build atomic Cypher for each source + discriminator group
+        for source_doc in source_docs:
+            source_value = source_doc.get(source_id)
 
-            # Query 1: Create relationship between main entity and earliest entry in time-series chain for each unique discriminator combination
-            query_1 = f"""
-            MATCH (source:{source_label})
-            WHERE source._id IN $ids AND {where_clause}
-            WITH source
-            ORDER BY source.{timestamp_prop} ASC
-            WITH source, collect(source) AS sources
-            WITH source, sources[0] AS earliest_source
-            MATCH (target:{target_label} {{{target_id}: earliest_source.{source_id}}})
-            MERGE (source)-[r:{rel_type}]->(target)
-            SET r += {{ {', '.join([f'{prop}: source.{prop}' for prop in relationship_properties])} }}
-            RETURN count(*) AS relationships_created
-            """
-            queries.append(query_1)
+            for combo, docs in groups.items():
 
-            # Query 2: Create NEXT relationships between subsequent entries in the time-series chain for each unique discriminator combination
-            query_2 = f"""
-            MATCH (source:{source_label})
-            WHERE source._id IN $ids AND {where_clause}
-            WITH source
-            ORDER BY source.{timestamp_prop} ASC
-            WITH source, collect(source) AS sources
-            UNWIND range(1, length(sources) - 1) AS i
-            WITH source, sources, sources[i] AS current_source, sources[i + 1] AS next_source
-            MERGE (current_source)-[r:NEXT]->(next_source)
-            RETURN count(*) AS relationships_created
-            """
-            queries.append(query_2)
+                # Filter docs belonging to this source
+                docs_for_source = [d for d in docs if d.get(target_id) == source_value]
+                if not docs_for_source:
+                    continue
 
+                # Build discriminator map for Cypher
+                discriminator_map = {
+                    d: v for d, v in zip(discriminators, combo)
+                }
 
-        for query in queries:
-            try:
-                result = tx.run(query, ids=_ids)
-                summary = result.consume()
-                relationships_created = summary.counters.relationships_created
-                logger.success(f"Upserted {relationships_created} '{rel_type}' time-series relationships.")
-            except Exception as e:
-                logger.error(f"Failed to upsert time-series relationships for '{rel_type}': {e}")
-                raise
+                # Build relationship properties map
+                rel_props_map = {
+                    p: source_doc.get(p) for p in rel_props
+                }
 
-    def upsert_ts_relationships2(self, tx, relationship_map: dict):
+                # Atomic Cypher
+                query = f"""
+                // Match the source node
+                MATCH (s:{source_label} {{_id: $source_id}})
 
+                // Match all target nodes for this source + discriminator group
+                MATCH (t:{target_label})
+                WHERE t.{target_id} = $source_value
+                AND ALL(k IN keys($disc) WHERE t[k] = $disc[k])
 
-        query = f"""
-            UNWIND $rows AS row
+                // Sort by timestamp
+                WITH s, t
+                ORDER BY t.{timestamp_prop}
 
-            // 1. MERGE the time-series node
-            MATCH (m:MainNode {id: row.mainId})
-            MERGE (ts:TimeSeries {
-                mainId: row.mainId,
-                timestamp: row.timestamp,
-                discriminators: row.discriminators
-            })
-            SET ts += row.payload
-            MERGE (m)-[:HAS]->(ts)
+                // Collect sorted nodes
+                WITH s, collect(t) AS ts
 
-            // 2. Collect all nodes for this discriminator group
-            WITH m, row.discriminators AS disc
-            MATCH (m)-[:HAS]->(t:TimeSeries)
-            WHERE t.discriminators = disc
-            WITH m, disc, t
-            ORDER BY t.timestamp ASC
-            WITH m, disc, collect(t) AS chain
+                // Delete old NEXT edges for this chain
+                FOREACH (n IN ts |
+                    FOREACH (old IN [(n)-[r:NEXT]->() | r] |
+                        DELETE old
+                    )
+                )
 
-            // 3. Rebuild NEXT chain for this discriminator group
-            UNWIND range(0, size(chain)-2) AS i
-            WITH chain[i] AS a, chain[i+1] AS b
-            MERGE (a)-[r:NEXT]->(b)
-            """
+                // Rebuild NEXT chain atomically
+                FOREACH (i IN range(0, size(ts)-2) |
+                    MERGE (ts[i])-[:NEXT]->(ts[i+1])
+                )
+
+                // Connect source → oldest
+                WITH s, ts
+                MERGE (s)-[r:{rel_type}]->(ts[0])
+                SET r += $rel_props
+                """
+
+                try:
+                    result = tx.run(
+                        query,
+                        source_id=source_doc["_id"],
+                        source_value=source_value,
+                        disc=discriminator_map,
+                        rel_props=rel_props_map,
+                    )
+                    summary = result.consume()
+                    logger.success(f"Upserted atomic time-series relationships for '{rel_type}'.")
+                except Exception as e:
+                    logger.error(f"Failed to upsert time-series relationships for '{rel_type}': {e}")
+                    raise
